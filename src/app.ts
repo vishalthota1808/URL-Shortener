@@ -2,6 +2,8 @@ import express, { type NextFunction } from "express";
 import { validate, ZodError } from "zod";
 import { URLSchema } from "./schemas/url.schema.js";
 import { pool } from "./db/pool.js";
+import { codeGenerate } from "./utilities/codeGenerator.js";
+
 
 export const app = express();
 app.use(express.json());
@@ -24,6 +26,25 @@ function endpointHandler(req:express.Request, res: express.Response, next: NextF
      next();
 }
 
+const MAX_ATTEMPTS = Number(process.env.MAX_ATTEMPTS) || 5;
+async function processCode(url:string){
+    for(let i = 0; i<MAX_ATTEMPTS; i++){
+        try{
+            //generate short code
+            const shortcode = await codeGenerate(); 
+            const result = await pool.query(`INSERT INTO links (short_code, original_url) VALUES ($1, $2) RETURNING id`, [shortcode, url]);
+            console.log("Successfull. Database id:", result.rows[0]);
+            return shortcode;
+        }
+        catch(err: any){
+            if(err.code !== 23505){
+                throw err;
+            }
+        }
+    }
+    throw new Error("Max Attempts Reached!!");
+}
+
 
 app.post("/shorten",async (req, res, next) => {
     const parsed = URLSchema.safeParse(req.body);
@@ -35,12 +56,9 @@ app.post("/shorten",async (req, res, next) => {
     if(url.length > 2048){
         return next("Url size limit exceded!")
     }
-    //generate short code
-    const shortcode = "abldefg"; 
     try{
-        const result = await pool.query(`INSERT INTO links (short_code, original_url) VALUES ($1, $2) RETURNING id`, [shortcode, url]);
-        console.log("database id:", result.rows[0]);
-        res.status(200).json({shortcode: shortcode, short_url: `https://miniurl/${shortcode}`});
+        const code = await processCode(url);
+        res.status(200).json({shortcode: code, short_url: `https://miniurl/${code}`});
     }
     catch(err){
         next(err);
