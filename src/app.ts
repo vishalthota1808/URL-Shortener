@@ -1,8 +1,10 @@
 import express, { type NextFunction } from "express";
-import { validate, ZodError } from "zod";
+import { partialRecord, validate, ZodError } from "zod";
 import { URLSchema } from "./schemas/url.schema.js";
+import {codeSchema} from "./schemas/code.schema.js"
 import { pool } from "./db/pool.js";
 import { codeGenerate } from "./utilities/codeGenerator.js";
+const PORT = Number(process.env.PORT) || 3000;
 
 
 export const app = express();
@@ -58,7 +60,7 @@ app.post("/shorten",async (req, res, next) => {
     }
     try{
         const code = await processCode(url);
-        res.status(200).json({shortcode: code, short_url: `https://miniurl/${code}`});
+        res.status(200).json({shortcode: code, short_url: `http://localhost:${PORT}/${code}`});
     }
     catch(err){
         next(err);
@@ -66,10 +68,29 @@ app.post("/shorten",async (req, res, next) => {
 
 })
 
+app.get("/:code", async (req, res, next ) => {
+    const parsed = codeSchema.safeParse(req.params);
+    if(!parsed.success){
+        res.status(404).json({message: "malformed link"})
+        return;
+    }
+    const parsedCode = parsed.data?.code;
+    try{
+        const result = await pool.query(`SELECT * FROM links WHERE short_code = $1`, [parsedCode]);
+        if(result.rowCount == 0){
+            res.status(404).json({message: "No Corresponding URL exists"})
+            return
+        }
+        res.redirect(302, result.rows[0].original_url);
+    }
+    catch(err){
+        return next(err);
+    }
+})
+
 app.use(endpointHandler)
 app.use(errorHandler)
 
-const PORT = Number(process.env.PORT) || 3000;
 app.listen(PORT, () => {
   console.log(`Server is running at http://localhost:${PORT}`);
 });
