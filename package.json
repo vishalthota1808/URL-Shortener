@@ -13,12 +13,15 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
+  "type": "module",
   "bugs": {
     "url": "https://github.com/vishalthota1808/URL-Shortener/issues"
   },
   "homepage": "https://github.com/vishalthota1808/URL-Shortener#readme",
   "dependencies": {
+    "@types/pg": "^8.23.1",
+    "dotenv": "^18.0.10",
+    "pg": "^8.23.1",
     "typescript": "^7.0.2"
   }
 }
