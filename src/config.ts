@@ -1,6 +1,8 @@
 import "dotenv/config";
 import { z } from "zod";
 
+//importing the env variables here and validating them..
+
 const envSchema = z.object({
     PORT: z.coerce.number().int().positive().default(3000),
     MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),

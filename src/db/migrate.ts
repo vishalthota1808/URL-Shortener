@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { pool } from "./pool.js";
 
+//this file acts as a manual migration..
 
 export async function runMigrations(){
     const migrationsDir = path.resolve("migrations");
@@ -60,13 +61,3 @@ export async function runMigrations(){
         // console.log(`Applied migration: ${file}`);
     }
 }
-
-// runMigrations()
-//     .catch((error) => {
-//         console.error("Error running migrations:", error);
-//     })
-//     .finally(() => {
-//         pool.end(); //close the pool after all migrations are done
-//     });
-
-// yeah, we are actually making our existing migrate.ts file into reusable code so that our automated vitest can import it and use it.

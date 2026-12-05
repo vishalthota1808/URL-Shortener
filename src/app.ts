@@ -2,6 +2,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { ZodError } from "zod";
 import { linksRouter } from "./routes/links.routes.js";
 
+//these are just two middlware functions...
 function notFoundHandler(_req: Request, res: Response) {
     res.status(404).json({ error: "404 Not found" });
 }
@@ -26,6 +27,6 @@ function errorHandler(error: any, _req: Request, res: Response, _next: NextFunct
 export const app = express();
 
 app.use(express.json());
-app.use(linksRouter);
+app.use(linksRouter); //separate router.
 app.use(notFoundHandler);
 app.use(errorHandler);

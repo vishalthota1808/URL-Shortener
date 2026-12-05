@@ -1,8 +1,21 @@
+import crypto from "crypto";
 import { config } from "../config.js";
 import { pool } from "../db/pool.js";
-import { codeGenerate } from "../utilities/codeGenerator.js";
 
 const PG_UNIQUE_VIOLATION = "23505";
+
+function codeGenerate(): string {
+    let shortcode: string = "";
+    const chars = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for (let i = 0; i < 7; i++) {
+        let randByte = crypto.randomBytes(1);
+        while ((randByte as any)[0] >= 248) {
+            randByte = crypto.randomBytes(1);
+        }
+        shortcode += chars[(randByte as any)[0] % 62];
+    }
+    return shortcode;
+}
 
 function isUniqueViolation(error: unknown): boolean {
     return (
@@ -51,11 +64,15 @@ export async function createAliasLink(
     return { shortCode: alias, shortUrl: buildShortUrl(alias) };
 }
 
-export async function createShortLink(originalUrl: string, expiry?: Date): Promise<ShortLink> {
+export async function createShortLink(
+    originalUrl: string,
+    expiry?: Date,
+    generateCode: () => string = codeGenerate,
+): Promise<ShortLink> {
     const expiresAt = expiry ?? null;
 
     for (let attempt = 0; attempt < config.maxAttempts; attempt++) {
-        const shortCode = codeGenerate();
+        const shortCode = generateCode();
 
         try {
             await insertLink(shortCode, originalUrl, expiresAt);

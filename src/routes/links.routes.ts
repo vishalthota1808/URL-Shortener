@@ -5,11 +5,12 @@ import { createAliasLink, createShortLink, resolveLink } from "../services/links
 export const linksRouter = Router();
 
 linksRouter.post("/shorten", async (req, res, next) => {
+    //validate the original url
     const body = urlSchema.safeParse(req.body);
     if (!body.success) {
         return next(body.error);
     }
-
+    //grab and validate the params [alias, expiry]
     const params = paramsSchema.safeParse(req.query);
     if (!params.success) {
         return next(params.error);
@@ -19,20 +20,21 @@ linksRouter.post("/shorten", async (req, res, next) => {
 
     try {
         if (alias) {
-            const link = await createAliasLink(alias, body.data.url, expiry);
-            if (!link) {
+            //we will use this alias as a short code and proceed
+            const link = await createAliasLink(alias, body.data.url, expiry); //does the necessary db oprs
+            if (!link) { //ensures unique short code
                 return res.status(409).json({ message: "alias already taken" });
             }
             return res.status(200).json({ alias: link.shortCode, short_url: link.shortUrl });
         }
 
-        const link = await createShortLink(body.data.url, expiry);
+        const link = await createShortLink(body.data.url, expiry); //generate a code
         return res.status(200).json({ shortcode: link.shortCode, short_url: link.shortUrl });
     } catch (error) {
         return next(error);
     }
 });
-
+//redirection:
 linksRouter.get("/:code", async (req, res, next) => {
     const code = req.params.code;
     if (!code) {
@@ -40,7 +42,7 @@ linksRouter.get("/:code", async (req, res, next) => {
     }
 
     try {
-        const result = await resolveLink(code);
+        const result = await resolveLink(code); //validates the code..
 
         if (result.status === "not_found") {
             return res.status(404).json({ message: "No Corresponding URL exists" });
