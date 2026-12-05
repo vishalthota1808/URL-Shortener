@@ -1,0 +1,33 @@
+import "dotenv/config";
+import { z } from "zod";
+
+const envSchema = z.object({
+    PORT: z.coerce.number().int().positive().default(3000),
+    MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
+    DB_USER: z.string().min(1),
+    DB_HOST: z.string().min(1),
+    DB_NAME: z.string().min(1),
+    DB_PASSWORD: z.string(),
+    DB_PORT: z.coerce.number().int().positive(),
+});
+
+const parsedEnv = envSchema.safeParse(process.env);
+
+if (!parsedEnv.success) {
+    console.error("Invalid environment configuration:", parsedEnv.error.message);
+    throw new Error("Invalid environment configuration");
+}
+
+const env = parsedEnv.data;
+
+export const config = {
+    port: env.PORT,
+    maxAttempts: env.MAX_ATTEMPTS,
+    db: {
+        user: env.DB_USER,
+        host: env.DB_HOST,
+        name: env.DB_NAME,
+        password: env.DB_PASSWORD,
+        port: env.DB_PORT,
+    },
+};

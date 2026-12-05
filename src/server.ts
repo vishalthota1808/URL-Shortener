@@ -1,5 +1,6 @@
-const PORT = Number(process.env.PORT) || 3000;
 import { app } from "./app.js";
-app.listen(PORT, () => {
-  console.log(`Server is running at http://localhost:${PORT}`);
+import { config } from "./config.js";
+
+app.listen(config.port, () => {
+    console.log(`Server is running at http://localhost:${config.port}`);
 });
