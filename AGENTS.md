@@ -71,7 +71,10 @@ tests/              vitest suites + helpers
 - Foreign keys: `links.user_id → users(id) ON DELETE CASCADE`.
 
 ## Link routes
-- `POST /shorten`, `GET /links`, `DELETE /links/:id` require JWT.
+- `POST /shorten` uses `optionalAuth`: no token → anonymous link
+  (`user_id NULL`); valid token → owned link; invalid token → 401.
+- Custom aliases require login (anonymous `?alias=` → 401).
+- `GET /links`, `DELETE /links/:id` require JWT.
 - `GET /:code` is public and MUST be registered last (it is a catch-all).
 - New reserved top-level paths go in `RESERVED_WORDS` in `links.schema.ts`.
 

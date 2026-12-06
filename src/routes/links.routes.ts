@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { linkIdSchema, paramsSchema, urlSchema } from "../schemas/links.schema.js";
-import { jwtMiddleware } from "../middleware/authenticate.js";
+import { jwtMiddleware, optionalAuth } from "../middleware/authenticate.js";
 import {
     createAliasLink,
     createShortLink,
@@ -11,8 +11,8 @@ import {
 
 export const linksRouter = Router();
 
-// Creating a link requires authentication and records the owner.
-linksRouter.post("/shorten", jwtMiddleware, async (req, res, next) => {
+// Anonymous users can create generated links; a valid token records ownership.
+linksRouter.post("/shorten", optionalAuth, async (req, res, next) => {
     //validate the original url
     const body = urlSchema.safeParse(req.body);
     if (!body.success) {
@@ -24,11 +24,14 @@ linksRouter.post("/shorten", jwtMiddleware, async (req, res, next) => {
         return next(params.error);
     }
 
-    const userId = req.userId as string; // set by jwtMiddleware
+    const userId = req.userId ?? null;
     const { alias, expiry } = params.data;
 
     try {
         if (alias) {
+            if (!userId) {
+                return res.status(401).json({ message: "Login required to use a custom alias" });
+            }
             //we will use this alias as a short code and proceed
             const link = await createAliasLink(alias, body.data.url, userId, expiry); //does the necessary db oprs
             if (!link) { //ensures unique short code

@@ -5,14 +5,21 @@ import { pool } from "../src/db/pool.js";
 import { createTestUser } from "./helpers/auth.js";
 
 describe("link ownership", () => {
-    it("requires authentication for link management", async () => {
+    it("allows anonymous creation but still requires auth to manage", async () => {
         const create = await request(app)
             .post("/shorten")
             .send({ url: "https://example.com" });
 
+        const stored = await pool.query(
+            "SELECT user_id FROM links WHERE short_code = $1",
+            [create.body.shortcode],
+        );
+
         const list = await request(app).get("/links");
 
-        expect(create.status).toBe(401);
+        expect(create.status).toBe(200);
+        expect(create.body.shortcode).toMatch(/^[0-9A-Za-z]{7}$/);
+        expect(stored.rows[0].user_id).toBeNull();
         expect(list.status).toBe(401);
     });
 

@@ -43,7 +43,7 @@ async function insertLink(
     shortCode: string,
     originalUrl: string,
     expiresAt: Date | null,
-    userId: string,
+    userId: string | null,
 ) {
     await pool.query(
         `INSERT INTO links (short_code, original_url, expires_at, user_id)
@@ -72,7 +72,7 @@ export async function createAliasLink(
 
 export async function createShortLink(
     originalUrl: string,
-    userId: string,
+    userId: string | null,
     expiry?: Date,
     generateCode: () => string = codeGenerate,
 ): Promise<ShortLink> {

@@ -3,24 +3,55 @@
 import type { NextFunction, Request, Response } from "express";
 import { verifyAccessToken } from "../lib/tokens.js";
 
-export function jwtMiddleware(req: Request, res: Response, next: NextFunction) {
+type AuthResult =
+    | { ok: true; userId: string }
+    | { ok: false; status: number; message: string };
+
+function authenticate(req: Request): AuthResult {
     const authHeader = req.get("Authorization");
     const match = authHeader?.match(/^Bearer\s+(.+)$/i);
 
     if (!match) {
-        return res.status(401).json({ message: "Invalid Authorization header format" });
+        return {
+            ok: false,
+            status: 401,
+            message: "Invalid Authorization header format",
+        };
     }
 
-    const token = match[1] as string;
-    const decoded = verifyAccessToken(token);
-
+    const decoded = verifyAccessToken(match[1] as string);
     if (!decoded.success) {
-        return res.status(401).json({ message: decoded.error });
+        return { ok: false, status: 401, message: decoded.error };
     }
     if (!decoded.data?.userId) {
-        return res.status(401).json({ message: "Invalid token" });
+        return { ok: false, status: 401, message: "Invalid token" };
     }
 
-    req.userId = decoded.data.userId;
+    return { ok: true, userId: decoded.data.userId as string };
+}
+
+export function jwtMiddleware(req: Request, res: Response, next: NextFunction) {
+    const result = authenticate(req);
+    if (!result.ok) {
+        return res.status(result.status).json({ message: result.message });
+    }
+
+    req.userId = result.userId;
+    return next();
+}
+
+// Like jwtMiddleware, but a missing Authorization header means "anonymous".
+// A present-but-invalid token is still rejected so clients know to refresh.
+export function optionalAuth(req: Request, res: Response, next: NextFunction) {
+    if (!req.get("Authorization")) {
+        return next();
+    }
+
+    const result = authenticate(req);
+    if (!result.ok) {
+        return res.status(result.status).json({ message: result.message });
+    }
+
+    req.userId = result.userId;
     return next();
 }
