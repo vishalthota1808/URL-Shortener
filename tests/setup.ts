@@ -6,7 +6,9 @@ dotenv.config({ path: ".env.test", override: true }); // must run before app/poo
 const { pool } = await import("../src/db/pool.js");
 
 beforeEach(async () => {
-    await pool.query("TRUNCATE links RESTART IDENTITY CASCADE");
+    await pool.query(
+        "TRUNCATE links, refresh_tokens, email_verifications, password_resets, users RESTART IDENTITY CASCADE",
+    );
 });
 
 afterAll(async () => {
