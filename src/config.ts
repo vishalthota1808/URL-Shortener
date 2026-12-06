@@ -3,17 +3,40 @@ import { z } from "zod";
 
 //importing the env variables here and validating them..
 
-const envSchema = z.object({
-    PORT: z.coerce.number().int().positive().default(3000),
-    MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
-    DB_USER: z.string().min(1),
-    DB_HOST: z.string().min(1),
-    DB_NAME: z.string().min(1),
-    DB_PASSWORD: z.string(),
-    DB_PORT: z.coerce.number().int().positive(),
-    JWT_SECRET: z.string().min(1),
-    APP_BASE_URL: z.url().default("http://localhost:3000"),
-});
+const envSchema = z
+    .object({
+        PORT: z.coerce.number().int().positive().default(3000),
+        MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
+        DB_USER: z.string().min(1),
+        DB_HOST: z.string().min(1),
+        DB_NAME: z.string().min(1),
+        DB_PASSWORD: z.string(),
+        DB_PORT: z.coerce.number().int().positive(),
+        JWT_SECRET: z.string().min(1),
+        APP_BASE_URL: z.url().default("http://localhost:3000"),
+        EMAIL_PROVIDER: z.enum(["console", "resend"]).default("console"),
+        RESEND_API_KEY: z.string().optional(),
+        MAIL_FROM: z.string().optional(),
+    })
+    .superRefine((env, ctx) => {
+        if (env.EMAIL_PROVIDER !== "resend") {
+            return;
+        }
+        if (!env.RESEND_API_KEY) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["RESEND_API_KEY"],
+                message: "RESEND_API_KEY is required when EMAIL_PROVIDER=resend",
+            });
+        }
+        if (!env.MAIL_FROM) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["MAIL_FROM"],
+                message: "MAIL_FROM is required when EMAIL_PROVIDER=resend",
+            });
+        }
+    });
 
 const parsedEnv = envSchema.safeParse(process.env);
 
@@ -29,6 +52,11 @@ export const config = {
     maxAttempts: env.MAX_ATTEMPTS,
     jwtSecret: env.JWT_SECRET,
     appBaseUrl: env.APP_BASE_URL,
+    email: {
+        provider: env.EMAIL_PROVIDER,
+        resendApiKey: env.RESEND_API_KEY,
+        from: env.MAIL_FROM,
+    },
     db: {
         user: env.DB_USER,
         host: env.DB_HOST,
