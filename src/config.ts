@@ -11,6 +11,8 @@ const envSchema = z.object({
     DB_NAME: z.string().min(1),
     DB_PASSWORD: z.string(),
     DB_PORT: z.coerce.number().int().positive(),
+    JWT_SECRET: z.string().min(1),
+    APP_BASE_URL: z.url().default("http://localhost:3000"),
 });
 
 const parsedEnv = envSchema.safeParse(process.env);
@@ -25,6 +27,8 @@ const env = parsedEnv.data;
 export const config = {
     port: env.PORT,
     maxAttempts: env.MAX_ATTEMPTS,
+    jwtSecret: env.JWT_SECRET,
+    appBaseUrl: env.APP_BASE_URL,
     db: {
         user: env.DB_USER,
         host: env.DB_HOST,
