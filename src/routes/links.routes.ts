@@ -1,10 +1,18 @@
 import { Router } from "express";
-import { paramsSchema, urlSchema } from "../schemas/links.schema.js";
-import { createAliasLink, createShortLink, resolveLink } from "../services/links.service.js";
+import { linkIdSchema, paramsSchema, urlSchema } from "../schemas/links.schema.js";
+import { jwtMiddleware } from "../middleware/authenticate.js";
+import {
+    createAliasLink,
+    createShortLink,
+    deleteLink,
+    listLinks,
+    resolveLink,
+} from "../services/links.service.js";
 
 export const linksRouter = Router();
 
-linksRouter.post("/shorten", async (req, res, next) => {
+// Creating a link requires authentication and records the owner.
+linksRouter.post("/shorten", jwtMiddleware, async (req, res, next) => {
     //validate the original url
     const body = urlSchema.safeParse(req.body);
     if (!body.success) {
@@ -16,25 +24,55 @@ linksRouter.post("/shorten", async (req, res, next) => {
         return next(params.error);
     }
 
+    const userId = req.userId as string; // set by jwtMiddleware
     const { alias, expiry } = params.data;
 
     try {
         if (alias) {
             //we will use this alias as a short code and proceed
-            const link = await createAliasLink(alias, body.data.url, expiry); //does the necessary db oprs
+            const link = await createAliasLink(alias, body.data.url, userId, expiry); //does the necessary db oprs
             if (!link) { //ensures unique short code
                 return res.status(409).json({ message: "alias already taken" });
             }
             return res.status(200).json({ alias: link.shortCode, short_url: link.shortUrl });
         }
 
-        const link = await createShortLink(body.data.url, expiry); //generate a code
+        const link = await createShortLink(body.data.url, userId, expiry); //generate a code
         return res.status(200).json({ shortcode: link.shortCode, short_url: link.shortUrl });
     } catch (error) {
         return next(error);
     }
 });
-//redirection:
+
+// The caller's own links.
+linksRouter.get("/links", jwtMiddleware, async (req, res, next) => {
+    try {
+        const links = await listLinks(req.userId as string);
+        return res.status(200).json({ links });
+    } catch (error) {
+        return next(error);
+    }
+});
+
+// Delete one of the caller's links; someone else's id behaves like "not found".
+linksRouter.delete("/links/:id", jwtMiddleware, async (req, res, next) => {
+    const parsedId = linkIdSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+        return res.status(400).json({ message: "Invalid link id" });
+    }
+
+    try {
+        const deleted = await deleteLink(parsedId.data, req.userId as string);
+        if (!deleted) {
+            return res.status(404).json({ message: "Link not found" });
+        }
+        return res.status(204).send();
+    } catch (error) {
+        return next(error);
+    }
+});
+
+//redirection: public, and registered last so it does not shadow the routes above.
 linksRouter.get("/:code", async (req, res, next) => {
     const code = req.params.code;
     if (!code) {

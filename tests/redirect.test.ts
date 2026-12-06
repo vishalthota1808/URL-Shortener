@@ -2,13 +2,16 @@ import { describe, it, expect } from "vitest";
 import request from "supertest";
 import { app } from "../src/app.js";
 import { pool } from "../src/db/pool.js";
+import { createTestUser } from "./helpers/auth.js";
 
 describe("GET /:code", () => {
     it("redirects a generated short code to the original URL", async () => {
+        const user = await createTestUser();
         const originalUrl = "https://example.com/target";
 
         const shortened = await request(app)
             .post("/shorten")
+            .set("Authorization", `Bearer ${user.accessToken}`)
             .send({ url: originalUrl });
 
         const response = await request(app).get(`/${shortened.body.shortcode}`);
@@ -18,8 +21,11 @@ describe("GET /:code", () => {
     });
 
     it("redirects a custom alias", async () => {
+        const user = await createTestUser();
+
         await request(app)
             .post("/shorten")
+            .set("Authorization", `Bearer ${user.accessToken}`)
             .query({ alias: "my-alias" })
             .send({ url: "https://example.com/aliased" });
 

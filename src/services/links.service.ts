@@ -39,21 +39,27 @@ function buildShortUrl(shortCode: string): string {
     return `http://localhost:${config.port}/${shortCode}`;
 }
 
-async function insertLink(shortCode: string, originalUrl: string, expiresAt: Date | null) {
+async function insertLink(
+    shortCode: string,
+    originalUrl: string,
+    expiresAt: Date | null,
+    userId: string,
+) {
     await pool.query(
-        `INSERT INTO links (short_code, original_url, expires_at)
-         VALUES ($1, $2, $3)`,
-        [shortCode, originalUrl, expiresAt],
+        `INSERT INTO links (short_code, original_url, expires_at, user_id)
+         VALUES ($1, $2, $3, $4)`,
+        [shortCode, originalUrl, expiresAt, userId],
     );
 }
 
 export async function createAliasLink(
     alias: string,
     originalUrl: string,
+    userId: string,
     expiry?: Date,
 ): Promise<ShortLink | null> {
     try {
-        await insertLink(alias, originalUrl, expiry ?? null);
+        await insertLink(alias, originalUrl, expiry ?? null, userId);
     } catch (error) {
         if (isUniqueViolation(error)) {
             return null;
@@ -66,6 +72,7 @@ export async function createAliasLink(
 
 export async function createShortLink(
     originalUrl: string,
+    userId: string,
     expiry?: Date,
     generateCode: () => string = codeGenerate,
 ): Promise<ShortLink> {
@@ -75,7 +82,7 @@ export async function createShortLink(
         const shortCode = generateCode();
 
         try {
-            await insertLink(shortCode, originalUrl, expiresAt);
+            await insertLink(shortCode, originalUrl, expiresAt, userId);
             return { shortCode, shortUrl: buildShortUrl(shortCode) };
         } catch (error) {
             if (!isUniqueViolation(error)) {
@@ -85,6 +92,46 @@ export async function createShortLink(
     }
 
     throw new Error("Max Attempts Reached!!");
+}
+
+export interface LinkSummary {
+    id: string;
+    shortCode: string;
+    shortUrl: string;
+    originalUrl: string;
+    createdAt: Date;
+    expiresAt: Date | null;
+    clickCount: string;
+    isActive: boolean;
+}
+
+export async function listLinks(userId: string): Promise<LinkSummary[]> {
+    const result = await pool.query(
+        `SELECT id, short_code, original_url, created_at, expires_at, click_count, is_active
+           FROM links
+          WHERE user_id = $1
+          ORDER BY created_at DESC`,
+        [userId],
+    );
+
+    return result.rows.map((row) => ({
+        id: row.id,
+        shortCode: row.short_code,
+        shortUrl: buildShortUrl(row.short_code),
+        originalUrl: row.original_url,
+        createdAt: row.created_at,
+        expiresAt: row.expires_at,
+        clickCount: row.click_count,
+        isActive: row.is_active,
+    }));
+}
+
+export async function deleteLink(id: string, userId: string): Promise<boolean> {
+    const result = await pool.query(
+        `DELETE FROM links WHERE id = $1 AND user_id = $2 RETURNING id`,
+        [id, userId],
+    );
+    return result.rowCount === 1;
 }
 
 export async function resolveLink(shortCode: string): Promise<ResolveResult> {

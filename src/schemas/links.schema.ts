@@ -3,6 +3,7 @@ import { z } from "zod";
 export const RESERVED_WORDS: readonly string[] = [
     "admin",
     "api",
+    "auth",
     "login",
     "signup",
     "register",
@@ -29,3 +30,5 @@ export const paramsSchema = z.object({
         .optional(),
     expiry: z.coerce.date().refine((date) => date.getTime() > Date.now()).optional(),
 });
+
+export const linkIdSchema = z.string().regex(/^\d+$/);
