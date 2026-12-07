@@ -2,6 +2,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { ZodError } from "zod";
 import { authRouter } from "./routes/auth.routes.js";
 import { linksRouter } from "./routes/links.routes.js";
+import { userRouter } from "./routes/user.routes.js";
 
 //these are just two middlware functions...
 function notFoundHandler(_req: Request, res: Response) {
@@ -36,6 +37,7 @@ export const app = express();
 
 app.use(express.json());
 app.use("/auth", authRouter);
+app.use(userRouter);
 app.use(linksRouter); //separate router.
 app.use(notFoundHandler);
 app.use(errorHandler);

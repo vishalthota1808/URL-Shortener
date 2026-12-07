@@ -7,7 +7,7 @@ const { pool } = await import("../src/db/pool.js");
 
 beforeEach(async () => {
     await pool.query(
-        "TRUNCATE links, refresh_tokens, email_verifications, password_resets, users RESTART IDENTITY CASCADE",
+        "TRUNCATE clicks, links, refresh_tokens, email_verifications, password_resets, users RESTART IDENTITY CASCADE",
     );
 });
 

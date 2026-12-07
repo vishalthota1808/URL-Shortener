@@ -31,11 +31,11 @@ export interface ShortLink {
 }
 
 export type ResolveResult =
-    | { status: "found"; originalUrl: string }
+    | { status: "found"; linkId: string; originalUrl: string }
     | { status: "not_found" }
     | { status: "expired" };
 
-function buildShortUrl(shortCode: string): string {
+export function buildShortUrl(shortCode: string): string {
     return `http://localhost:${config.port}/${shortCode}`;
 }
 
@@ -136,7 +136,7 @@ export async function deleteLink(id: string, userId: string): Promise<boolean> {
 
 export async function resolveLink(shortCode: string): Promise<ResolveResult> {
     const result = await pool.query(
-        "SELECT original_url, expires_at FROM links WHERE short_code = $1",
+        "SELECT id, original_url, expires_at FROM links WHERE short_code = $1",
         [shortCode],
     );
 
@@ -149,5 +149,5 @@ export async function resolveLink(shortCode: string): Promise<ResolveResult> {
         return { status: "expired" };
     }
 
-    return { status: "found", originalUrl: link.original_url };
+    return { status: "found", linkId: link.id, originalUrl: link.original_url };
 }

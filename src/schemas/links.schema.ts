@@ -11,6 +11,7 @@ export const RESERVED_WORDS: readonly string[] = [
     "settings",
     "shorten",
     "links",
+    "stats",
     "health",
     "docs",
     "redoc",

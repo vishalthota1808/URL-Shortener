@@ -8,6 +8,7 @@ import {
     listLinks,
     resolveLink,
 } from "../services/links.service.js";
+import { getLinkStats, recordClick } from "../services/stats.service.js";
 
 export const linksRouter = Router();
 
@@ -75,6 +76,24 @@ linksRouter.delete("/links/:id", jwtMiddleware, async (req, res, next) => {
     }
 });
 
+// Stats for one of the caller's links; someone else's id behaves like "not found".
+linksRouter.get("/links/:id/stats", jwtMiddleware, async (req, res, next) => {
+    const parsedId = linkIdSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+        return res.status(400).json({ message: "Invalid link id" });
+    }
+
+    try {
+        const stats = await getLinkStats(parsedId.data, req.userId as string);
+        if (!stats) {
+            return res.status(404).json({ message: "Link not found" });
+        }
+        return res.status(200).json({ stats });
+    } catch (error) {
+        return next(error);
+    }
+});
+
 //redirection: public, and registered last so it does not shadow the routes above.
 linksRouter.get("/:code", async (req, res, next) => {
     const code = req.params.code;
@@ -91,6 +110,17 @@ linksRouter.get("/:code", async (req, res, next) => {
 
         if (result.status === "expired") {
             return res.status(410).json({ message: "URL expired" });
+        }
+
+        // Analytics must never break the redirect: log and continue on failure.
+        try {
+            await recordClick(
+                result.linkId,
+                req.get("referer") ?? null,
+                req.get("user-agent") ?? null,
+            );
+        } catch (error) {
+            console.error("Failed to record click", error);
         }
 
         // 302 is intentional: a 301 would be cached and would break tracking,
