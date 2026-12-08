@@ -17,32 +17,25 @@ export interface UserOverview {
     totalClicks: number;
 }
 
-// A click insert and its link counter update are one unit of work: both
-// statements commit together or neither does.
+// The insert and the counter update are one atomic statement, so no manual
+// transaction is needed: a single query commits or rolls back as a unit.
 export async function recordClick(
     linkId: string,
     referrer: string | null,
     userAgent: string | null,
 ): Promise<void> {
-    const client = await pool.connect();
-
-    try {
-        await client.query("BEGIN");
-        await client.query(
-            `INSERT INTO clicks (link_id, referrer, user_agent) VALUES ($1, $2, $3)`,
-            [linkId, referrer, userAgent],
-        );
-        await client.query(
-            `UPDATE links SET click_count = click_count + 1 WHERE id = $1`,
-            [linkId],
-        );
-        await client.query("COMMIT");
-    } catch (error) {
-        await client.query("ROLLBACK");
-        throw error;
-    } finally {
-        client.release();
-    }
+    //here instead of basic statements line BEGIN, INSERT, UPDATE, COMMIT we are using a single query with CTE to ensure atomicity of the operation. This is more efficient and ensures that the click count is only incremented if the click is successfully recorded.
+    await pool.query(
+        `WITH inserted AS (
+             INSERT INTO clicks (link_id, referrer, user_agent)
+             VALUES ($1, $2, $3)
+             RETURNING link_id
+         )
+         UPDATE links
+            SET click_count = click_count + 1
+          WHERE id = (SELECT link_id FROM inserted)`,
+        [linkId, referrer, userAgent],
+    );
 }
 
 export async function getLinkStats(linkId: string, userId: string): Promise<LinkStats | null> {

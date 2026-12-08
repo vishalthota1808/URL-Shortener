@@ -17,6 +17,9 @@ const envSchema = z
         EMAIL_PROVIDER: z.enum(["console", "resend"]).default("console"),
         RESEND_API_KEY: z.string().optional(),
         MAIL_FROM: z.string().optional(),
+        REDIS_URL: z.url().default("redis://localhost:6379/0"),
+        CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
+        NOT_FOUND_TTL_SECONDS: z.coerce.number().int().positive().default(30),
     })
     .superRefine((env, ctx) => {
         if (env.EMAIL_PROVIDER !== "resend") {
@@ -63,5 +66,10 @@ export const config = {
         name: env.DB_NAME,
         password: env.DB_PASSWORD,
         port: env.DB_PORT,
+    },
+    redis: {
+        url: env.REDIS_URL,
+        ttlSeconds: env.CACHE_TTL_SECONDS,
+        notFoundTtlSeconds: env.NOT_FOUND_TTL_SECONDS,
     },
 };
