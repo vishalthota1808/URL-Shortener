@@ -8,7 +8,8 @@ import {
     listLinks,
     resolveLink,
 } from "../services/links.service.js";
-import { getLinkStats, recordClick } from "../services/stats.service.js";
+import { enqueueClick } from "../services/clickQueue.service.js";
+import { getLinkStats } from "../services/stats.service.js";
 
 export const linksRouter = Router();
 
@@ -114,7 +115,7 @@ linksRouter.get("/:code", async (req, res, next) => {
 
         // Analytics must never break the redirect: log and continue on failure.
         try {
-            await recordClick(
+            await enqueueClick(
                 result.linkId,
                 req.get("referer") ?? null,
                 req.get("user-agent") ?? null,

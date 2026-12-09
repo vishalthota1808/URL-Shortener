@@ -1,5 +1,6 @@
 import { pool } from "../db/pool.js";
-import { buildShortUrl } from "./links.service.js";
+import type { ClickJobData } from "../lib/clickQueue.js";
+import { buildShortUrl } from "../lib/url.js";
 
 export interface LinkStats {
     id: string;
@@ -35,6 +36,36 @@ export async function recordClick(
             SET click_count = click_count + 1
           WHERE id = (SELECT link_id FROM inserted)`,
         [linkId, referrer, userAgent],
+    );
+}
+//instead of inserting row by row we are using a batch. That is we group the rows before and insert them as one SQL statement. This reduces the number of round trips to the database and improves performance. 
+export async function writeClickBatch(clicks: ClickJobData[]): Promise<void> {
+    if (clicks.length === 0) {
+        return;
+    }
+
+    await pool.query(
+        `WITH inserted AS (
+             INSERT INTO clicks (link_id, referrer, user_agent, clicked_at)
+             SELECT link_id, referrer, user_agent, clicked_at
+               FROM UNNEST($1::bigint[], $2::text[], $3::text[], $4::timestamptz[])
+                    AS t(link_id, referrer, user_agent, clicked_at)
+             RETURNING link_id
+         )
+         UPDATE links
+            SET click_count = click_count + counts.n
+           FROM (
+               SELECT link_id, COUNT(*) AS n
+                 FROM inserted
+                GROUP BY link_id
+           ) AS counts
+          WHERE links.id = counts.link_id`,
+        [
+            clicks.map((click) => click.linkId),
+            clicks.map((click) => click.referrer),
+            clicks.map((click) => click.userAgent),
+            clicks.map((click) => new Date(click.clickedAt).toISOString()),
+        ],
     );
 }
 

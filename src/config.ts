@@ -3,6 +3,13 @@ import { z } from "zod";
 
 //importing the env variables here and validating them..
 
+// z.coerce.boolean() treats every non-empty string as true ("false" included),
+// so parse the two accepted values explicitly.
+const booleanFromEnv = z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true");
+
 const envSchema = z
     .object({
         PORT: z.coerce.number().int().positive().default(3000),
@@ -20,6 +27,9 @@ const envSchema = z
         REDIS_URL: z.url().default("redis://localhost:6379/0"),
         CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
         NOT_FOUND_TTL_SECONDS: z.coerce.number().int().positive().default(30),
+        CLICK_QUEUE_ENABLED: booleanFromEnv,
+        CLICK_QUEUE_BATCH_SIZE: z.coerce.number().int().positive().default(500),
+        CLICK_QUEUE_BLOCK_MS: z.coerce.number().int().positive().default(100),
     })
     .superRefine((env, ctx) => {
         if (env.EMAIL_PROVIDER !== "resend") {
@@ -71,5 +81,10 @@ export const config = {
         url: env.REDIS_URL,
         ttlSeconds: env.CACHE_TTL_SECONDS,
         notFoundTtlSeconds: env.NOT_FOUND_TTL_SECONDS,
+    },
+    clickQueue: {
+        enabled: env.CLICK_QUEUE_ENABLED,
+        batchSize: env.CLICK_QUEUE_BATCH_SIZE,
+        blockMs: env.CLICK_QUEUE_BLOCK_MS,
     },
 };

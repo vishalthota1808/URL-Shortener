@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { config } from "../config.js";
 import { redis } from "../lib/cache.js";
+import { buildShortUrl } from "../lib/url.js";
 import { pool } from "../db/pool.js";
 
 const PG_UNIQUE_VIOLATION = "23505";
@@ -107,10 +108,6 @@ export type ResolveResult =
     | { status: "found"; linkId: string; originalUrl: string }
     | { status: "not_found" }
     | { status: "expired" };
-
-export function buildShortUrl(shortCode: string): string {
-    return `http://localhost:${config.port}/${shortCode}`;
-}
 
 async function insertLink(
     shortCode: string,
