@@ -162,9 +162,10 @@ Redis is an **optional read cache**. It must never break a request:
 - `server.ts` warms the producer connection without awaiting it, so the first
   redirect after boot does not race the connection (Redis stays optional).
 - `load-test/results/06-redis-list-transport.md` measures this transport: redirect
-  **~10k req/s** (median of three runs, 9.3k–11.1k), isolated drain **~18.3k
-  clicks/s**, direct SQL ~26.5k rows/s, fallback ~111 req/s. The worker is now at
-  ~69% of the SQL ceiling, so the database is the limiter, not the transport.
+  **~21k req/s** when re-measured on 10 Dec (median of six, 20.2k–23.0k; ~10k in
+  the 9 Dec session on the same code), isolated drain **~18.3k clicks/s**, direct
+  SQL ~26.5k rows/s, fallback ~111 req/s. The worker is now at ~69% of the SQL
+  ceiling, so the database is the limiter, not the transport.
 
 ## Testing
 - Tests use the separate DB from `.env.test` (`url_shortener_test`) and Redis
@@ -223,8 +224,9 @@ Redis is an **optional read cache**. It must never break a request:
   `03-pre-queue-redirect-ceiling.md` (~118 req/s, p95 919 ms),
   `04-queue-without-batching.md` (8.7k req/s enqueued, worker 141/s, 684k
   backlog), `05-batched-writes-bullmq.md` (worker 3.8k clicks/s, SQL 19.3k
-  rows/s), and `06-redis-list-transport.md` (~10k req/s, 18.3k clicks/s, SQL
-  26.5k rows/s — current). Treat small deltas between runs as noise.
+  rows/s), and `06-redis-list-transport.md` (~10k req/s on 9 Dec, 18.3k clicks/s,
+  SQL 26.5k rows/s — current design; re-measured ~21k req/s on 10 Dec, same code).
+  Treat small deltas between runs as noise.
 - `mixed.js` is a **realism/regression test, not the throughput target** — it is
   generator-bound (~43 req/s). `redirect.js` and the isolated drain measure
   capacity.
@@ -235,30 +237,45 @@ Redis is an **optional read cache**. It must never break a request:
   redirect but lowered write capacity (141/s); batching raised it ~26x. With
   BullMQ the DB was not the limit — its per-job Redis work was (~3.7k/s), which
   is why the transport was replaced by a Redis list. With the list the redirect
-  reaches ~10k req/s and the worker ~18.3k clicks/s, so the limit moved to
-  Postgres writes (~26.5k rows/s ceiling today).
+  reached ~10k req/s on 9 Dec and ~21k req/s when re-measured on 10 Dec (same
+  code, faster box state), and the worker does ~18.3k clicks/s, so the limit moved
+  to Postgres writes (~26.5k rows/s ceiling today).
 
-### Current capacity (measured 9 Dec 2026, one box)
+### Current capacity (final; re-measured 10 Dec 2026, one box)
 
 | Layer | Number |
 |---|---:|
-| Hot redirect, Redis list (median of 3) | **~10,009 req/s** (9,286 / 10,009 / 11,124), p95 ~8 ms |
+| Hot redirect, Redis list (median of 6, 10 Dec) | **~21,000 req/s** (20,212–22,954), avg 2.2 ms, p95 ~4 ms |
+| Hot redirect, 9 Dec session (same code, slower box state) | ~10,009 req/s (9,286 / 10,009 / 11,124), p95 ~8 ms |
 | Click ingestion, worker isolated | **~18,250 clicks/s** (peak 19,500) |
 | Direct batched SQL | ~26,500 rows/s |
 | Redirect, Redis down / queue off | ~111 req/s, 0% failures |
 | Mixed profile | 42.3 req/s (generator-bound probe) |
 
+The two redirect rows are the same code on the same laptop on different days; the
+gap is machine state (power profile, clocks, background load), not a code change.
+Redirect throughput doubled while latency halved at the same concurrency, which is
+the signature of a faster box, not a different test. Only compare same-session,
+paired runs.
+
 Progress: 118 req/s (click write awaited) → 2,860 (BullMQ + batching) → ~10,000
-(Redis list). The worker is at ~69% of the SQL ceiling, so Postgres writes are
-the next limit. Details and caveats:
-`load-test/results/06-redis-list-transport.md`.
+(Redis list, 9 Dec) → **~21,000 (10 Dec, faster box state)**. The worker is at
+~69% of the SQL ceiling, so Postgres writes are the next limit. Details and
+caveats: `load-test/results/06-redis-list-transport.md`.
+
+Rejected after measurement (do not retry without a new reason): epoch-ms
+`bigint[]` click timestamps (+2–3%, noise), dropping
+`clicks_link_id_clicked_at_idx` (+3.5% on the redirect, noise; only pays off with
+many links spread over time), Redis AOF/RDB off (throughput unchanged), k6 CPU
+pinning (noise).
 
 ## Current design and next planned work
 Click ingestion now uses a Redis list with atomic multi-pop instead of BullMQ —
 see the Click recording section and
-`load-test/results/06-redis-list-transport.md`. Measured: redirect ~10k
-req/s (median, 9.3k–11.1k), worker ~18.3k clicks/s, SQL ~26.5k rows/s. Do not
-optimize further without a measurement that demands it.
+`load-test/results/06-redis-list-transport.md`. Measured: redirect ~21k req/s
+(median of 6 on 10 Dec; ~10k in the 9 Dec session on the same code), worker
+~18.3k clicks/s, SQL ~26.5k rows/s. Do not optimize further without a measurement
+that demands it.
 
 If click ingestion ever needs more than ~18k/s, the lever is now **Postgres
 writes**, not the transport: larger batches, `COPY`, reviewing the

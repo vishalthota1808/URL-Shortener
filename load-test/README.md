@@ -5,15 +5,20 @@ are not product requirements or acceptance tests — they observe the system, th
 do not define what it must do. `mixed.js` in particular is a realism probe, not a
 throughput target.
 
-## Current capacity (9 December 2026, one box)
+## Current capacity (final, one box)
 
 | Layer | Number |
 |---|---:|
-| Hot redirect, Redis list transport (median of 3 runs) | **~10,009 req/s** (9,286 / 10,009 / 11,124), p95 ~8 ms |
+| Hot redirect, Redis list transport (10 Dec 2026, median of 6) | **~21,000 req/s** (range 20,212–22,954), avg 2.2 ms, p95 ~4 ms |
+| Hot redirect, 9 Dec 2026 session (same code, slower machine state) | ~10,009 req/s (9,286 / 10,009 / 11,124), p95 ~8 ms |
 | Click ingestion, worker isolated (200k backlog) | **~18,250 clicks/s** (peak 19,500) |
 | Direct batched SQL, no queue | ~26,500 rows/s |
 | Redirect with Redis down / queue off | ~111 req/s, 0% failures |
 | Mixed profile (generator-bound probe) | 42.3 req/s |
+
+The two redirect rows are the same code on the same laptop on different days. The
+difference is machine state (power profile, clocks, background load), not a code
+change — see "Why 9 Dec measured 10k" in the report.
 
 Details and caveats: [results/06-redis-list-transport.md](results/06-redis-list-transport.md).
 
@@ -26,7 +31,7 @@ Details and caveats: [results/06-redis-list-transport.md](results/06-redis-list-
 | 3 | [Pre-queue ceiling](results/03-pre-queue-redirect-ceiling.md) | What caps the hot redirect? | ~118 req/s, p95 919 ms |
 | 4 | [Queue without batching](results/04-queue-without-batching.md) | Is the click write the cap? | 8,674 req/s, but worker ~141/s and a 684k backlog |
 | 5 | [Batched writes (BullMQ)](results/05-batched-writes-bullmq.md) | Can batching fix the worker? | 141 → 3,792 clicks/s; queue drains; 2,860 req/s end-to-end |
-| 6 | [Redis list transport](results/06-redis-list-transport.md) | Is BullMQ the remaining cap? | **~10,009 req/s; 18,250 clicks/s; limit is Postgres** |
+| 6 | [Redis list transport](results/06-redis-list-transport.md) | Is BullMQ the remaining cap? | **~21,000 req/s final; 18,250 clicks/s; limit is Postgres** |
 
 Each report is self-contained: setup, prerequisites, method, results, gain vs
 the previous report, limitations, and reproduce commands.

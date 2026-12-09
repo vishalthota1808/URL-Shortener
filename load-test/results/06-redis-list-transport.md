@@ -1,4 +1,4 @@
-# 06. Redis list transport (9 December 2026) — current design
+# 06. Redis list transport (9 December 2026) — final design
 
 **Question:** Report 05 blamed BullMQ's per-job Redis work for the ~3.7k clicks/s
 ceiling. If the queue is replaced by a plain Redis list with an atomic multi-pop,
@@ -8,8 +8,70 @@ does throughput rise?
 (median of three runs) and isolated ingestion went **3,792 → ~18,250 clicks/s**.
 The limit moved to Postgres writes, not the transport.
 
-- **Status:** **current** as of 9 Dec 2026.
-- **Report:** 6 of 6.
+- **Status:** **final** — no code change since; re-measured 10 Dec 2026 at
+  **~21,000 req/s** (see below).
+- **Report:** 6 of 6 (final).
+
+## Final stats (re-measured 10 December 2026)
+
+The design did not change. These runs use the same `redirect.js` profile (80 s
+ramp, 20 → 50 → 100 VUs), the same harness, and HEAD `c93980b` (whose only `src/`
+changes since this report are comments). Every run had 0% failures, exact click
+parity, and an empty queue afterwards.
+
+| Config | n | Runs, req/s | Median |
+|---|---:|---|---:|
+| balanced power, AOF on, k6 unpinned | 2 | 20,850 · 20,212 | 20,531 |
+| performance power, AOF on, k6 unpinned | 6 | 20,625 · 21,374 · 21,482 · 20,713 · 21,027 · 20,848 | 21,050 |
+| performance, AOF on, k6 pinned to 4–9 | 2 | 20,458 · 22,607 | 21,532 |
+| performance, AOF off, k6 pinned to 4–9 | 3 | 22,954 · 21,632 · 21,303 | 21,632 |
+| balanced, **click index dropped** | 2 | 21,468 · 21,038 | 21,253 |
+
+- **Final ceiling: ~21,000 req/s** (observed range 20,212–22,954), avg 2.06–2.32 ms,
+  p95 3.6–4.3 ms.
+- Every configuration lands inside the harness's ±5% run-to-run noise, so none of
+  the knobs is an optimization. The same config varied 20,458 → 22,607.
+- The only repeatable difference is in the tail: max request time is **79–145 ms
+  with Redis AOF on** and **19–25 ms with it off**. A single-threaded Redis stalls
+  during AOF rewrite / RDB fork. p99 is unchanged (~4.8–5.2 ms), so it does not
+  move throughput.
+
+### Why 9 Dec measured 10k and 10 Dec measures 21k
+
+| Session | avg latency | Throughput (measured) |
+|---|---:|---:|
+| 9 Dec (the table above) | 4.23–5.08 ms | 9,286–11,124 req/s |
+| 10 Dec | 2.06–2.32 ms | 20,212–22,954 req/s |
+
+Latency halved at identical concurrency and throughput roughly doubled, which is
+what Little's law predicts (≈48.75 VUs / 2.2 ms ≈ 22k req/s). That is a faster
+machine state, not a different test — `redirect.js` and the code are unchanged,
+and reports 05 vs 06 already showed the *same* SQL statement at 19,300 vs 26,511
+rows/s on different days.
+
+Measured contributors:
+
+- Power profile `balanced` → `performance` (AC connected): **+4.1%** (20,531 → 21,374).
+- Pinning k6 away from the app's cores: within noise.
+- Redis persistence off: within noise on throughput; removes the 80–145 ms stalls.
+- The 9 Dec session is the outlier at ~2× slower for the same concurrency. Most
+  likely battery/thermal-limited; it cannot be reproduced today.
+
+**Rule for future comparisons:** quote the range and median, and only compare runs
+from the same session on the same machine state.
+
+### Optimizations measured after this report and rejected
+
+| Change | Measurement | Verdict |
+|---|---|---|
+| epoch-ms `bigint[]` timestamps instead of `Date`/ISO params | +2–3% (inside noise) | reverted |
+| Drop `clicks_link_id_clicked_at_idx` | redirect +3.5% (noise); `writeClickBatch` +10.8% and insert-only +47%, but only with 1,000 links × 30 days of timestamps | keep the index |
+| Larger batches, WAL/`synchronous_commit`, `RETURNING`/`GROUP BY`, hot-row update | estimated 0–5% each | not attempted — no measurement demands them |
+| Redis AOF/RDB off | throughput unchanged; tail stalls removed | not adopted (the app relies on neither) |
+
+The index result is the useful one: `redirect.js` writes one hot link, so its index
+inserts all land in the same B-tree leaf. Multi-link, time-spread traffic is where
+the index costs anything, and that is not what this profile measures.
 
 ## Setup
 
@@ -24,6 +86,10 @@ The limit moved to Postgres writes, not the transport.
 | Worker | one process |
 | Semantics | at-most-once; a failed batch is re-pushed once, then the worker backs off 1 s |
 | Environment | Postgres 16 + Redis 7 in Docker, DB `url_shortener_loadtest`, Redis `/2`, server on `:3100`, `EMAIL_PROVIDER=console` |
+
+Re-measurement box (10 Dec 2026): Intel Core Ultra 5 225H, 14 cores (4 P + 8 E +
+2 LP-E), 15 GiB RAM, Docker VM capped at 3.87 GB, Postgres 16.16, Redis 7,
+Node 26.13.1, k6 v2.4.0, power profile `performance`.
 
 `BLMPOP` returns immediately when the list has clicks (up to 500) and waits 100 ms
 only when it is empty. Under load batches are full; under light load partial
@@ -198,7 +264,12 @@ DB_NAME=url_shortener_loadtest REDIS_URL=redis://localhost:6379/2 \
 
 ## What came next
 
-Nothing is planned. At the project's realistic traffic (~42 req/s), the worker
-has large headroom. If ingestion ever needs more than ~18k clicks/s, the lever is
-**Postgres writes** (larger batches, `COPY`, index cost, partitioning), not the
-transport.
+Nothing was planned, and nothing changed. Re-measured on 10 Dec 2026 at
+**~21,000 req/s** with the same design; the index and persistence experiments
+were rejected because they did not move the number outside noise.
+
+At the project's realistic traffic (~42 req/s), the worker has large headroom. If
+ingestion ever needs more than ~18k clicks/s, the lever is **Postgres writes**
+(larger batches, `COPY`, index cost, partitioning), not the transport. On the
+request side, the named-but-unattempted lever is combining the cache `GET` and the
+click `RPUSH` into one Lua call, and running more than one app process.

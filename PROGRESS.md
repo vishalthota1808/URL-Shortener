@@ -1,4 +1,4 @@
-# URL Shortener — progress record (through 9 Dec 2026)
+# URL Shortener — progress record (through 10 Dec 2026)
 
 A chronological record of what was built, what was measured, and what each
 step achieved. This is the "where we started, what we did, what we got" file.
@@ -385,7 +385,8 @@ server on `:3100`, worker alongside)
 |---|---:|---|
 | Hot redirect, pre-queue, click write awaited | 118.4 req/s | report 03, p95 919 ms |
 | Hot redirect, BullMQ + batching | 2,860 req/s | report 05, p95 32.2 ms |
-| Hot redirect, Redis list (median of 3) | **10,009 req/s** | 9,286 / 10,009 / 11,124; p95 ~8 ms |
+| Hot redirect, Redis list (median of 3, 9 Dec) | 10,009 req/s | 9,286 / 10,009 / 11,124; p95 ~8 ms |
+| Hot redirect, re-measured (median of 6, 10 Dec) | **~21,000 req/s** | 20,212–22,954; p95 ~4 ms; same code, faster box state |
 | Click ingestion, worker in isolation | **~18,250 clicks/s** | report 06, peak 19,500/s |
 | Direct batched SQL | **~26,500 rows/s** | 26,511 this run (19,300 earlier) |
 | Redirect with Redis down / queue off | ~111 req/s | synchronous fallback, 0% failures |
@@ -399,6 +400,9 @@ server on `:3100`, worker alongside)
 4. BullMQ's per-job lifecycle capped end-to-end at 2.86k req/s.
 5. Redis list → **~10k req/s end-to-end and ~18.3k clicks/s**.
 6. Now **Postgres writes** are the limit (~26.5k rows/s; the worker is at ~69%).
+7. Re-measured on 10 Dec with no code change: **~21k req/s**. The 10k → 21k jump is
+   machine state (throughput doubled while latency halved at the same concurrency),
+   not an optimization. Only same-session paired runs are comparable.
 
 ### Honest tradeoffs in the current design
 - **At-most-once:** a crash can lose the popped batch (≤500 clicks). Fine for
