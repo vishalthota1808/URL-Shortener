@@ -1,30 +1,23 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { pool } from "../src/db/pool.js";
+import { pool } from "../../src/db/pool.js";
 import {
     closeClickConsumer,
     popClickBatch,
     waitForClickConsumer,
-} from "../src/lib/clickConsumer.js";
+} from "../../src/lib/clickConsumer.js";
 import {
     closeClickQueue,
     enqueueClickJob,
     queueDepth,
     waitForClickQueue,
     type ClickJobData,
-} from "../src/lib/clickQueue.js";
+} from "../../src/lib/clickQueue.js";
 import {
     drainOnce,
     type ClickWriter,
-} from "../src/services/clickDrain.service.js";
-import { writeClickBatch } from "../src/services/stats.service.js";
-
-async function createLink(shortCode: string): Promise<string> {
-    const result = await pool.query(
-        "INSERT INTO links (short_code, original_url) VALUES ($1, $2) RETURNING id",
-        [shortCode, "https://example.com/target"],
-    );
-    return result.rows[0].id as string;
-}
+} from "../../src/services/clickDrain.service.js";
+import { writeClickBatch } from "../../src/services/stats.service.js";
+import { insertLinkRow } from "../helpers/links.js";
 
 function click(
     linkId: string,
@@ -54,7 +47,7 @@ afterAll(async () => {
 
 describe("click list transport", () => {
     it("pushes a click and pops it back", async () => {
-        const linkId = await createLink("list-roundtrip");
+        const linkId = await insertLinkRow("list-roundtrip");
         const event = click(linkId, {
             referrer: "https://ref.example",
             userAgent: "ua",
@@ -70,7 +63,7 @@ describe("click list transport", () => {
     });
 
     it("drains a batch into clicks and click_count", async () => {
-        const linkId = await createLink("list-drain");
+        const linkId = await insertLinkRow("list-drain");
 
         await enqueueClickJob(click(linkId));
         await enqueueClickJob(click(linkId));
@@ -94,7 +87,7 @@ describe("click list transport", () => {
     });
 
     it("writes a partial batch instead of waiting for it to fill", async () => {
-        const linkId = await createLink("list-partial");
+        const linkId = await insertLinkRow("list-partial");
         await enqueueClickJob(click(linkId));
 
         expect((await drainOnce()).written).toBe(1);
@@ -107,11 +100,11 @@ describe("click list transport", () => {
     });
 
     it("skips malformed payloads", async () => {
-        const linkId = await createLink("list-malformed");
+        const linkId = await insertLinkRow("list-malformed");
         await enqueueClickJob(click(linkId));
 
         // Push one invalid payload behind the valid one.
-        const { redis } = await import("../src/lib/cache.js");
+        const { redis } = await import("../../src/lib/cache.js");
         await redis.rpush("clicks:queue", "{not-json");
 
         const popped = await popClickBatch({ count: 10, blockMs: 10 });
@@ -121,7 +114,7 @@ describe("click list transport", () => {
     });
 
     it("re-queues a batch when the write fails, then retries it", async () => {
-        const linkId = await createLink("list-retry");
+        const linkId = await insertLinkRow("list-retry");
         await enqueueClickJob(click(linkId));
 
         let attempts = 0;

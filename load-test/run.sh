@@ -8,7 +8,7 @@
 # 6. Start a background click worker (if Redis is enabled).
 # 7. Seed test users and links.
 # 8. Run k6 load tests.
-# 9. Measure how quickly Redis queues are processed.
+# 9. Measure how quickly the click queue drains.
 # 10. Verify that click counts are correctly persisted in PostgreSQL.
 
 
@@ -26,7 +26,7 @@ case "$PROFILE" in
     redirect) SCRIPT="load-test/redirect.js" ;;
     capacity) SCRIPT="load-test/capacity.js" ;;
     *)
-        echo "usage: $0 [mixed|redirect]" >&2
+        echo "usage: $0 [mixed|redirect|capacity]" >&2
         exit 1
         ;;
 esac

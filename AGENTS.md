@@ -59,7 +59,8 @@ src/
   types/            express.d.ts (req.userId)
 migrations/         numbered SQL, applied in filename order
 tests/              vitest suites + helpers
-load-test/          mixed.js, redirect.js (k6), seed.ts, run.sh, README.md
+load-test/          mixed.js, redirect.js, capacity.js (k6), seed.ts,
+                    drain-probe.ts, run.sh, results/, README.md
 ```
 
 ## Conventions
@@ -160,10 +161,10 @@ Redis is an **optional read cache**. It must never break a request:
 - Malformed payloads are logged and skipped; they never crash the worker.
 - `server.ts` warms the producer connection without awaiting it, so the first
   redirect after boot does not race the connection (Redis stays optional).
-- `load-test6.md` measures this transport: redirect **~10k req/s** (median of
-  three runs, 9.3k–11.1k), isolated drain **~18.3k clicks/s**, direct SQL
-  ~26.5k rows/s, fallback ~111 req/s. The worker is now at ~69% of the SQL
-  ceiling, so the database is the limiter, not the transport.
+- `load-test/results/06-redis-list-transport.md` measures this transport: redirect
+  **~10k req/s** (median of three runs, 9.3k–11.1k), isolated drain **~18.3k
+  clicks/s**, direct SQL ~26.5k rows/s, fallback ~111 req/s. The worker is now at
+  ~69% of the SQL ceiling, so the database is the limiter, not the transport.
 
 ## Testing
 - Tests use the separate DB from `.env.test` (`url_shortener_test`) and Redis
@@ -171,12 +172,16 @@ Redis is an **optional read cache**. It must never break a request:
 - `tests/global-setup.ts` runs migrations; `tests/setup.ts` waits for Redis
   `ready`, truncates tables, and `flushdb()`s per test, then `quit()`s.
 - Never point tests at Redis `/0` — that would wipe the dev cache.
-- `tests/cache.test.ts` covers cache hit, create-overwrites-negative, and
-  delete-invalidation.
+- `tests/links/redirect.test.ts` covers redirect behaviour plus the cache
+  (hit, create-overwrites-negative, delete-invalidation).
 - `tests/setup.ts` sets `CLICK_QUEUE_ENABLED=false`, so the suite uses the
-  synchronous click path and needs no worker. `tests/clickBatch.test.ts` covers
-  `writeClickBatch`; `tests/clickQueue.test.ts` covers the list transport
-  (push/pop, drain, partial batch, malformed payload, failure requeue).
+  synchronous click path and needs no worker. `tests/clicks/batch.test.ts`
+  covers `writeClickBatch`; `tests/clicks/queue.test.ts` covers the list
+  transport (push/pop, drain, partial batch, malformed payload, failure requeue).
+- Tests are arranged by feature: `tests/auth/`, `tests/links/`, `tests/clicks/`,
+  plus `tests/app.test.ts`. Shared setup lives in `tests/helpers/` (`auth.ts`,
+  `links.ts`, `email.ts`); prefer those over hand-rolled request or SQL helpers.
+- `npm run typecheck` also typechecks `tests/` through `tsconfig.test.json`.
 - Use `tests/helpers/auth.ts` (`createTestUser`, `registerUser`) instead of
   hand-rolling auth in tests.
 - Prefer plain functions over `vi` mocks; inject behavior via parameters or
@@ -184,17 +189,20 @@ Redis is an **optional read cache**. It must never break a request:
 - `fileParallelism` is false because tests share one database.
 
 ## Load testing (`load-test/`)
-- `mixed.js` and `redirect.js` are **k6, therefore `.js`** — k6 runs its own JS
-  engine, not Node/TS. `seed.ts` is TypeScript because it runs under `tsx`;
-  `run.sh` is bash.
-- Two profiles, both written for this project (not product requirements):
+- `mixed.js`, `redirect.js` and `capacity.js` are **k6, therefore `.js`** — k6
+  runs its own JS engine, not Node/TS. `seed.ts` is TypeScript because it runs
+  under `tsx`; `run.sh` is bash.
+- Three profiles, all written for this project (not product requirements):
   `./load-test/run.sh` runs the *mixed* profile — a plausible traffic mix we
-  made up to catch regressions — and `./load-test/run.sh redirect` runs the
-  hot-redirect capacity profile (no think time, one hot code, ramp 20→100 VUs).
-  `NO_REDIS=1` works with either.
-- `mixed.js` measures behavior under a realistic mix; `redirect.js` measures the
-  ceiling of the hot redirect path. Keep both — they answer different questions.
-  Neither defines what the app must do; the app is not built to satisfy them.
+  made up to catch regressions; `./load-test/run.sh redirect` runs the
+  hot-redirect capacity profile (no think time, one hot code, ramp 20→100 VUs);
+  `./load-test/run.sh capacity` holds fixed VU stages (`CAPACITY_VUS`, default
+  `100 200 300`; `STAGE_DURATION`, default `40s`). `NO_REDIS=1` works with any of
+  them.
+- `mixed.js` measures behavior under a realistic mix; `redirect.js` and
+  `capacity.js` measure the ceiling of the hot redirect path (ramp vs steady
+  state). Keep all three — they answer different questions.
+  None defines what the app must do; the app is not built to satisfy them.
 - Isolated: DB `url_shortener_loadtest` (dropped/recreated each run), Redis
   index `/2`, server on port `3100`, `EMAIL_PROVIDER=console` (no real mail).
 - `run.sh` starts a click worker alongside the server (skipped with
@@ -209,14 +217,14 @@ Redis is an **optional read cache**. It must never break a request:
   create, 5% alias create, 10% dashboard. Ramp 20→50 VUs over ~90s.
 - Per-scenario thresholds (not custom Trends) are what make each scenario appear
   in the k6 summary; keep a threshold per `name` tag.
-- Recorded results: `load-test1.md` (single endpoint, baseline vs Redis),
-  `load-test2.md` (mixed workload, with vs without Redis), `load-test3.md`
-  (hot-redirect ceiling before the queue, ~118 req/s), `load-test4.md` (queue
-  only: ~8.7k req/s enqueued, worker ~141 clicks/s), `load-test5.md`
-  (batching with BullMQ: ~2.9k req/s end-to-end, worker ~3.7k clicks/s, SQL
-  ~19.3k rows/s), and `load-test6.md` (Redis-list transport: ~10k req/s
-  redirect, ~18.3k clicks/s drain, ~26.5k rows/s SQL).
-  Treat small deltas between runs as noise — the hot path varies a lot.
+- Recorded results live in `load-test/results/`, one self-contained report per
+  step: `01-read-cache-single-endpoint.md` (+25% at 10 VUs),
+  `02-mixed-workload-cache-on-vs-off.md` (no benefit at 50 VUs; write-bound),
+  `03-pre-queue-redirect-ceiling.md` (~118 req/s, p95 919 ms),
+  `04-queue-without-batching.md` (8.7k req/s enqueued, worker 141/s, 684k
+  backlog), `05-batched-writes-bullmq.md` (worker 3.8k clicks/s, SQL 19.3k
+  rows/s), and `06-redis-list-transport.md` (~10k req/s, 18.3k clicks/s, SQL
+  26.5k rows/s — current). Treat small deltas between runs as noise.
 - `mixed.js` is a **realism/regression test, not the throughput target** — it is
   generator-bound (~43 req/s). `redirect.js` and the isolated drain measure
   capacity.
@@ -242,11 +250,13 @@ Redis is an **optional read cache**. It must never break a request:
 
 Progress: 118 req/s (click write awaited) → 2,860 (BullMQ + batching) → ~10,000
 (Redis list). The worker is at ~69% of the SQL ceiling, so Postgres writes are
-the next limit. Details and caveats: `load-test6.md`.
+the next limit. Details and caveats:
+`load-test/results/06-redis-list-transport.md`.
 
 ## Current design and next planned work
 Click ingestion now uses a Redis list with atomic multi-pop instead of BullMQ —
-see the Click recording section and `load-test6.md`. Measured: redirect ~10k
+see the Click recording section and
+`load-test/results/06-redis-list-transport.md`. Measured: redirect ~10k
 req/s (median, 9.3k–11.1k), worker ~18.3k clicks/s, SQL ~26.5k rows/s. Do not
 optimize further without a measurement that demands it.
 

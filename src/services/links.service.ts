@@ -239,7 +239,7 @@ export async function resolveLink(shortCode: string): Promise<ResolveResult> {
     // Fast path: try the cache first.
     const cached = await readCachedLink(shortCode);
     if (cached) {
-        if (cached.status === "not_found") {
+        if (cached.status === "not_found") { //this is just a cached entry for a non-existent link, so we can return not found.
             return { status: "not_found" };
         }
 
@@ -260,7 +260,7 @@ export async function resolveLink(shortCode: string): Promise<ResolveResult> {
 
     const link = result.rows[0];
     if (!link) {
-        await cacheNotFound(shortCode);
+        await cacheNotFound(shortCode); //mark as not found for future requests.
         return { status: "not_found" };
     }
 
@@ -274,7 +274,7 @@ export async function resolveLink(shortCode: string): Promise<ResolveResult> {
         originalUrl: link.original_url,
         expiresAt: link.expires_at ? link.expires_at.getTime() : null,
     };
-    await cacheFoundLink(shortCode, found);
+    await cacheFoundLink(shortCode, found); //now add it into the cache for future requests.
 
     return { status: "found", linkId: found.id, originalUrl: found.originalUrl };
 }

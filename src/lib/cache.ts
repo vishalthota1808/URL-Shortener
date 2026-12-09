@@ -6,7 +6,7 @@ import { config } from "../config.js";
 
 export const redis = new Redis(config.redis.url, {
     maxRetriesPerRequest: 1, // retry a failing command at most once
-    enableOfflineQueue: false, // reject immediately when disconnected, never hang
+    enableOfflineQueue: false, // it allows to offload the failed commands to the offline queue, but we want to fail fast instead.
     connectTimeout: 1000, // max time to wait for a connection before giving up
 });
 

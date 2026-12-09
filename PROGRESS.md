@@ -42,7 +42,7 @@ read the link, then `recordClick` (one atomic CTE: `INSERT INTO clicks` +
 The first benchmark measured the redirect with a click write still in the
 request path, and then with a Redis read cache.
 
-### load-test1.md — baseline vs Redis read cache
+### results/01-read-cache-single-endpoint.md — baseline vs Redis read cache
 Date: 7–8 Dec 2026. Tool: k6, 10 VUs, 30 s, one short code.
 
 | Metric | No Redis | With Redis | Change |
@@ -61,7 +61,7 @@ Next step: buffer clicks.
 - `src/services/links.service.ts` — cache-aside `resolveLink`, TTL clamped to
   link expiry, negative caching with `SET ... NX`, write-through on create,
   `DEL` on delete.
-- `tests/cache.test.ts` — hit, create-overwrites-negative, delete invalidation.
+- `tests/links/redirect.test.ts` — hit, create-overwrites-negative, delete invalidation.
 
 Known accepted race: delete concurrent with an in-flight resolve can re-cache
 the deleted link; bounded by TTL.
@@ -70,7 +70,7 @@ the deleted link; bounded by TTL.
 
 ## 3. Mixed workload check
 
-### load-test2.md — mixed profile, Redis vs no Redis
+### results/02-mixed-workload-cache-on-vs-off.md — mixed profile, Redis vs no Redis
 Date: 8 Dec 2026. k6 ramp 20→50 VUs over ~90 s, think time 0.2–1.2 s.
 
 Workload: 45% hot redirect, 25% long-tail redirect, 5% 404, 10% anonymous
@@ -98,7 +98,7 @@ time). It answers "does the system behave correctly under a mixed load?", not
 
 ## 4. Step 0 — find the pre-queue ceiling
 
-### load-test3.md — hot-redirect ceiling (baseline)
+### results/03-pre-queue-redirect-ceiling.md — hot-redirect ceiling (baseline)
 Date: 9 Dec 2026. `load-test/redirect.js`: no think time, one hot code,
 10 s→20 VUs, 30 s→50, 30 s→100, 10 s→0. Cache warm.
 
@@ -136,7 +136,7 @@ Postgres click write. This was the number the queue work had to beat.
 - `src/routes/links.routes.ts` — redirect calls `enqueueClick` and awaits it.
 - Tests: queue-off path keeps the suite synchronous.
 
-### load-test4.md — queue only (no batching)
+### results/04-queue-without-batching.md — queue only (no batching)
 Date: 9 Dec 2026.
 
 | Run | Throughput | p95 | Failed | Queue after k6 |
@@ -180,14 +180,14 @@ The first `NO_REDIS=1` run hung: every redirect waited 60 s.
   `UPDATE links SET click_count = click_count + counts.n`.
 - `src/workers/clickWorker.ts` — worker funnels `job.data` into the batcher;
   concurrency = batch size (500) so a full batch can assemble; shutdown flushes.
-- `tests/clickBatch.test.ts` — batch SQL correctness, empty batch, full-batch
+- `tests/clicks/batch.test.ts` — batch SQL correctness, empty batch, full-batch
   flush, timed partial flush, failure re-buffer/retry.
 - `load-test/run.sh` — waits for the queue to drain and reports drain rate and
   click totals.
 
 Defaults: `CLICK_QUEUE_BATCH_SIZE=500`, `CLICK_QUEUE_FLUSH_MS=100`.
 
-### load-test5.md — batched click writes
+### results/05-batched-writes-bullmq.md — batched click writes
 Date: 9 Dec 2026.
 
 **Mixed (worker on):**
@@ -249,11 +249,11 @@ server on `:3100`, worker alongside)
 
 | Layer | Number | Notes |
 |---|---:|---|
-| Hot redirect, pre-queue, click write awaited | 118.4 req/s | load-test3, 100 VUs, p95 919 ms |
-| Hot redirect, queue + batching, queue empty | **2,860 req/s** | load-test5, p95 32.2 ms, all on one box |
-| Redirect enqueue rate (queue only) | 8,674 req/s | load-test4; not end-to-end |
-| Click ingestion, worker in isolation | **~3,792 clicks/s** | load-test5 isolated drain |
-| Direct batched SQL | **~19,300 rows/s** | load-test5 |
+| Hot redirect, pre-queue, click write awaited | 118.4 req/s | report 03, 100 VUs, p95 919 ms |
+| Hot redirect, queue + batching, queue empty | **2,860 req/s** | report 05, p95 32.2 ms, all on one box |
+| Redirect enqueue rate (queue only) | 8,674 req/s | report 04; not end-to-end |
+| Click ingestion, worker in isolation | **~3,792 clicks/s** | report 05 isolated drain |
+| Direct batched SQL | **~19,300 rows/s** | report 05 |
 | Redirect with Redis down / queue off | ~115 req/s | synchronous fallback, 0% failures |
 | Mixed profile (regression probe) | ~42–43 req/s | generator-bound, not a target |
 
@@ -298,8 +298,8 @@ the per-job state machine should let the worker approach the database ceiling.
 | `src/workers/clickWorker.ts` | Loop over `drainOnce`; graceful shutdown waits for the in-flight batch. |
 | `src/lib/clickBatcher.ts` | **Deleted** — the worker loop is the batcher now. |
 | `src/config.ts` | `CLICK_QUEUE_FLUSH_MS` → `CLICK_QUEUE_BLOCK_MS` (100). |
-| `tests/clickQueue.test.ts` (new) | Push/pop, drain + parity, partial batch, empty list, malformed payload, failure requeue → retry. |
-| `tests/clickBatch.test.ts` | Batcher tests removed; only `writeClickBatch` cases remain. |
+| `tests/clicks/queue.test.ts` (new) | Push/pop, drain + parity, partial batch, empty list, malformed payload, failure requeue → retry. |
+| `tests/clicks/batch.test.ts` | Batcher tests removed; only `writeClickBatch` cases remain. |
 | `package.json` | `bullmq` removed; `build` now runs `clean` (`rm -rf dist`) first. |
 
 Two semantics decisions:
@@ -317,7 +317,7 @@ producer's first `RPUSH` both fired while the socket was still connecting.
 `server.ts` now warms the producer without awaiting it, and the worker waits for
 its consumer once before the loop.
 
-### Results (`load-test6.md`)
+### Results (`results/06-redis-list-transport.md`)
 
 Redirect (one hot code, 100 VUs, three runs):
 
@@ -370,7 +370,7 @@ fallback 111.1 req/s (0% failures), direct batch SQL 26,511 rows/s today.
   verification, password reset, retry, route smoke tests, click batch, and the
   list transport.
 - Load tests: `mixed.js`, `redirect.js`, `seed.ts`, `run.sh`, `drain-probe.ts`,
-  `README.md`, reports `load-test1.md` … `load-test6.md`.
+  `README.md`, reports `results/01-read-cache-single-endpoint.md` … `results/06-redis-list-transport.md`.
 - Docs: `AGENTS.md` captures stack, conventions, cache/queue/load-test rules,
   gotchas, and the current measured ceilings.
 
@@ -383,10 +383,10 @@ server on `:3100`, worker alongside)
 
 | Layer | Number | Notes |
 |---|---:|---|
-| Hot redirect, pre-queue, click write awaited | 118.4 req/s | load-test3, p95 919 ms |
-| Hot redirect, BullMQ + batching | 2,860 req/s | load-test5, p95 32.2 ms |
+| Hot redirect, pre-queue, click write awaited | 118.4 req/s | report 03, p95 919 ms |
+| Hot redirect, BullMQ + batching | 2,860 req/s | report 05, p95 32.2 ms |
 | Hot redirect, Redis list (median of 3) | **10,009 req/s** | 9,286 / 10,009 / 11,124; p95 ~8 ms |
-| Click ingestion, worker in isolation | **~18,250 clicks/s** | load-test6, peak 19,500/s |
+| Click ingestion, worker in isolation | **~18,250 clicks/s** | report 06, peak 19,500/s |
 | Direct batched SQL | **~26,500 rows/s** | 26,511 this run (19,300 earlier) |
 | Redirect with Redis down / queue off | ~111 req/s | synchronous fallback, 0% failures |
 | Mixed profile (regression probe) | 42.3 req/s | generator-bound, not a target |

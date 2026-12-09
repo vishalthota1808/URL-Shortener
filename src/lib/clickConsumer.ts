@@ -76,8 +76,8 @@ export async function popClickBatch(
 ): Promise<ClickJobData[]> {
     const blockSeconds = Math.max(options.blockMs / 1000, 0.001);
     const result = await getConsumer().blmpop( //main function that pops a batch of clicks from the Redis list using the BLMPOP command.
-        blockSeconds,
-        1,
+        blockSeconds, //maximum seconds to wait if queue is empty.
+        1, //parameter to specify the number of keys that are provided next.
         CLICKS_QUEUE_KEY,
         "LEFT",
         "COUNT",

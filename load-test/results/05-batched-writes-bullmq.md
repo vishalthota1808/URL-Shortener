@@ -1,41 +1,76 @@
-# Step 2: batched click writes
+# 05. Batched writes with BullMQ (9 December 2026)
 
-Purpose: move click writes into batches so the worker stops doing one write per
-click, and find out what limits the pipeline once the database is no longer the
-hot spot. Compare against `load-test4.md` (queue only, no batching).
+**Question:** Can batching the click writes make the worker fast enough to stop
+the 684k backlog?
 
-- **Date:** 9 December 2026
-- **Tool:** k6 v2.4.0 (load profiles), `tsx` (isolated drain probe)
-- **Commands:** `./load-test/run.sh`, `./load-test/run.sh redirect`, plus a
-  temporary `tsx` probe (deleted afterwards — see "Isolated drain").
-- **Environment:** Postgres 16 + Redis 7 in Docker, DB `url_shortener_loadtest`,
-  Redis `/2`, server on `:3100`, `EMAIL_PROVIDER=console`
-- **Batching:** `CLICK_QUEUE_BATCH_SIZE=500`, `CLICK_QUEUE_FLUSH_MS=100`,
-  worker concurrency = batch size.
+**Answer:** Yes. Grouping clicks into batches of 500 raised worker throughput
+from **~141 to ~3,792 clicks/s (~26×)**, the queue emptied, and the redirect
+pipeline became **~2,860 req/s end-to-end with zero backlog**. It also showed
+that the next limit was BullMQ's per-job Redis work, not SQL.
 
-> **Note on the mixed profile.** Mixed is a *realism/regression* test we added
-> while building this project — not a product requirement, not an acceptance
-> test, and not the throughput target. Nothing in the app is designed around it.
-> It is generator-bound at ~43 req/s (50 VUs with think time) and mostly answers
-> "does the system behave correctly under a realistic mix?". The redirect profile
-> and the isolated drain are what measure capacity.
+- **Status:** historical. Superseded by the Redis list transport
+  ([06](./06-redis-list-transport.md)).
+- **Report:** 5 of 6.
+
+## Setup
+
+| Item | Value |
+|---|---|
+| Date | 9 Dec 2026 |
+| Tool | k6 v2.4.0; a temporary `tsx` drain probe (deleted afterwards) |
+| Scripts | `load-test/redirect.js`, `load-test/mixed.js` |
+| Transport | BullMQ `clicks` |
+| Batching | batch size **500**, flush interval **100 ms** |
+| Worker | concurrency = batch size, so a full batch can assemble |
+| Write | one `INSERT ... SELECT FROM UNNEST(...)` + one grouped `UPDATE` per link |
+| Environment | Postgres 16 + Redis 7 in Docker, DB `url_shortener_loadtest`, Redis `/2`, server on `:3100`, `EMAIL_PROVIDER=console` |
+
+The producer and the redirect route did not change. Only the worker changed: it
+collects `job.data` into a buffer and writes when the buffer is full or after
+`flushMs`.
+
+## Prerequisites
+
+- Docker Postgres + Redis: `docker compose up -d postgres redis`
+- `k6` installed
+- `npm run build` (the harness and the drain probe run `dist/`)
+- For the drain probe: `DB_NAME=url_shortener_loadtest` and
+  `REDIS_URL=redis://localhost:6379/2` (it refuses anything else)
+
+## Method
+
+```bash
+./load-test/run.sh              # mixed
+./load-test/run.sh redirect     # hot redirect
+npx tsx load-test/drain-probe.ts 200000   # isolated worker drain
+npx tsx load-test/drain-probe.ts --sql 50000  # SQL only, no queue
+```
+
+The isolated probe seeds clicks directly into Redis `/2`, starts **only** the
+worker, and samples the row count once per second. The direct-SQL phase calls
+`writeClickBatch` in a loop with no queue at all.
+
+> The probe used for this report was a one-off script that was deleted
+> afterwards. The same method now lives in
+> [`../drain-probe.ts`](../drain-probe.ts); the numbers below are from the
+> original run and were not re-measured.
 
 ## Results
 
 ### Mixed (worker on)
 
-| Metric | Step 1 (`load-test4.md`) | Step 2 |
+| Metric | 04 (queue only) | 05 (batching) |
 |---|---:|---:|
 | Throughput | 43.0 req/s | ~42 req/s |
-| Queue after k6 | 0 waiting | 0 waiting |
+| Queue after k6 | 0 | 0 |
 | Drain | 0 s | 1 s |
 | clicks / click_count | 2,604 / 2,604 | **2,747 / 2,747** |
 
-No regression. Realistic traffic is far below every limit measured below.
+No regression; realistic traffic is far below every limit in this report.
 
 ### Redirect (worker on, everything on one box)
 
-| Metric | Step 1 (queue only) | Step 2 (batching) |
+| Metric | 04 (queue only) | 05 (batching) |
 |---|---:|---:|
 | Throughput | 8,674 req/s | **2,860 req/s** |
 | Iteration p95 | 9.6 ms | **32.2 ms** |
@@ -45,35 +80,27 @@ No regression. Realistic traffic is far below every limit measured below.
 | clicks / click_count | 15,125 / 15,125 | **228,965 / 228,965** |
 | Failed jobs | — | **0** |
 
-The redirect number is **lower than Step 1 on purpose**. Step 1 enqueued at
-8.7k/s while writing only 141 clicks/s — the 684k backlog was the difference.
-Step 2's 2.86k/s is doing the real work, with the queue empty.
+The lower redirect number is expected: in 04 the server mostly **enqueued**
+(141 writes/s), and the 684k backlog was the difference. In 05 it enqueues **and
+writes** at the same rate, with the queue empty.
 
 ### Isolated drain (worker only, no API, no k6)
-
-A temporary `tsx` probe seeded clicks directly into Redis `/2`, started only the
-worker, and sampled `clicks` once per second until the queue was empty. The
-script was deleted after use; it hardcoded the load-test DB and Redis `/2` and
-refused to run otherwise.
 
 **200,000 clicks (authoritative run):**
 
 | Metric | Value |
 |---|---:|
-| Enqueue time (setup, not measured as capacity) | 17.3 s |
+| Enqueue time (setup, not capacity) | 17.3 s |
 | Drain time | 55.7 s |
-| Median rate (after 5 s warm-up) | **~3,792 clicks/s** |
+| Median rate after 5 s warm-up | **~3,792 clicks/s** |
 | First half → second half | 3,748 → 3,623 /s |
 | clicks / click_count | 200,000 / 200,000 |
 
-The first 50k run reported ~3,306/s; the 200k run shows that was start-up
-skew — steady state is ~3.6–3.8k/s. The ~3% drift between halves is treated as
+An earlier 50k run reported ~3,306/s; the 200k run showed that was **start-up
+skew** — steady state is ~3.6–3.8k/s. The ~3% drift between halves is treated as
 noise/table growth, not a trend.
 
 ### Direct batch writes (no BullMQ)
-
-Same temporary probe, second phase: loop `writeClickBatch` with arrays of 500
-synthetic clicks, no queue at all.
 
 | Metric | Value |
 |---|---:|
@@ -82,54 +109,56 @@ synthetic clicks, no queue at all.
 | Rate | **~19,300 rows/s** |
 | clicks / click_count | 50,000 / 50,000 |
 
-## Interpretation
+## Gain vs previous
+
+| Metric | 04 (no batching) | 05 (batching) | Change |
+|---|---:|---:|---:|
+| Worker write rate | ~141 clicks/s | ~3,792 clicks/s | **~26×** |
+| Queue after redirect run | 684,446 | **0** | drained |
+| Redirect end-to-end | 8,674 req/s (enqueue only) | 2,860 req/s (real writes) | lower, on purpose |
+| Batch SQL alone | — | ~19,300 rows/s | new measurement |
+
+## What it means
 
 - **The database is no longer the bottleneck.** Batched SQL does ~19.3k rows/s;
   the worker pipeline tops out near 3.7k clicks/s. The gap is the queue
   transport, not Postgres.
-- **BullMQ's per-job work is the limiter above ~3.7k/s.** Each job is moved
+- **BullMQ's per-job work is the limiter above ~3.7k/s.** Each job moves
   wait → active → completed with its own Lua scripts and lock handling. Batching
-  removed the per-click *SQL* cost, but not the per-click *queue* cost.
-- **End-to-end 2.86k/s is pessimistic.** API, k6, Redis, Postgres and the worker
-  all shared one machine. In a real deployment the worker has its own process
-  (or host), so its writes would not drag the redirect rate down.
-- **Batching is what made the queue a win.** Without it, the worker was slower
-  than the old synchronous path (141 vs 118 clicks/s) and the backlog exploded.
+  removed the per-click *SQL* cost, not the per-click *queue* cost.
+- **The 2.86k/s end-to-end figure is pessimistic.** API, k6, Redis, Postgres and
+  the worker shared one machine.
+- **Batching is what made the queue a win.** Without it the worker (141/s) was
+  slower than the old synchronous path (118/s) and the backlog exploded.
 
-## Was BullMQ the right call?
-
-Yes, at this scale. It provides durability across restarts, failure records,
-retries, a separate worker, and backpressure — the reasons to use a queue at
-all. A plain Redis list would move jobs faster (multi-pop per round trip) but
-would require rebuilding job lifecycle and acks by hand for no benefit at
-realistic traffic. BullMQ should only be replaced if click ingestion genuinely
-needs to exceed ~3.7k/s, and that should be measured, not guessed.
-
-Honest tradeoffs kept from Step 1:
+## Limitations
 
 - **At-most-once:** a crash can lose the in-flight batch (≤ 500 clicks).
-  Acceptable for analytics, not for billing.
 - **Eventual consistency:** stats lag by up to `flushMs` (~100 ms).
-- **Operational weight:** a second process and a queue backlog to watch.
+- Single machine; one hot link; synthetic no-think-time traffic. These are
+  ceilings for this box.
+- The isolated drain and direct-SQL numbers come from a one-off script; the
+  method is now in `drain-probe.ts`, but the figures themselves were not re-run.
+- The 19.3k rows/s SQL figure varies with machine state (page cache, Docker VM);
+  report 06 recorded ~26.5k on a quieter run with the same statement.
 
-Also honest: at the project's realistic load (~43 req/s) the original
-synchronous design was already sufficient. The queue is headroom and a learning
-exercise, not a response to current demand.
+## Reproduce
 
-## Harness notes
+```bash
+npm run build
+docker compose up -d postgres redis
 
-- `run.sh` now waits up to `DRAIN_TIMEOUT_SECONDS` (default 120) for the queue to
-  empty and prints the drained count and rate.
-- One harmless startup log per run:
-  `Failed to enqueue click; falling back to Postgres: ... Click queue Redis is
-  not ready` — the first redirect after boot can arrive before the producer's
-  lazy Redis connection is ready. One click is written synchronously.
-- Zero failed jobs in Redis; zero worker errors in every Step 2 run.
+./load-test/run.sh redirect
 
-## Caveats
+DB_NAME=url_shortener_loadtest REDIS_URL=redis://localhost:6379/2 \
+  npx tsx load-test/drain-probe.ts 200000
+DB_NAME=url_shortener_loadtest REDIS_URL=redis://localhost:6379/2 \
+  npx tsx load-test/drain-probe.ts --sql 50000
+```
 
-- Single machine (Docker), one hot link, synthetic no-think-time traffic. These
-  are capacity ceilings for this box, not production forecasts.
-- 200k queued jobs are tens of MB in Redis; memory was never the constraint.
-- The isolated drain and direct-write phases used a throwaway script that is no
-  longer in the repo; the method is described above.
+## What came next
+
+[06 — Redis list transport](./06-redis-list-transport.md): the hypothesis in
+this report was that BullMQ's per-job work capped the pipeline. Replacing it with
+`RPUSH` / `BLMPOP ... COUNT` lifted redirects from ~2.9k to **~10k req/s** and the
+worker from ~3.8k to **~18.3k clicks/s**.

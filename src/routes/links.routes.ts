@@ -115,16 +115,16 @@ linksRouter.get("/:code", async (req, res, next) => {
 
         // Analytics must never break the redirect: log and continue on failure.
         try {
-            await enqueueClick(
+            await enqueueClick( //validates and forms the clickJob and adds it to the existing queue[Redis List].
                 result.linkId,
                 req.get("referer") ?? null,
                 req.get("user-agent") ?? null,
             );
         } catch (error) {
-            console.error("Failed to record click", error);
+            console.error("Failed to record click", error); //if recordclick also fails
         }
 
-        // 302 is intentional: a 301 would be cached and would break tracking,
+        // 302 is intentional: a 301 would be cached and would break tracking,[Because 301 leads to browser cache, which breaks our analytics.]
         // expiry, and destination changes.
         return res.redirect(302, result.originalUrl);
     } catch (error) {

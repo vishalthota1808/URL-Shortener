@@ -1,21 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
-import { app } from "../src/app.js";
-import { setEmailSender, type EmailMessage } from "../src/lib/email/sender.js";
-import { createTestUser, registerUser } from "./helpers/auth.js";
-import { tokenFromEmail } from "./helpers/email.js";
+import { app } from "../../src/app.js";
+import { createTestUser, registerUser } from "../helpers/auth.js";
+import { inbox, resetInbox, tokenFromEmail } from "../helpers/email.js";
 
-// Simple in-memory inbox: during tests the app "sends" here instead of logging.
-const inbox: EmailMessage[] = [];
-setEmailSender({
-    async send(message) {
-        inbox.push(message);
-    },
-});
-
-beforeEach(() => {
-    inbox.length = 0;
-});
+beforeEach(resetInbox);
 
 describe("POST /auth/forgot-password", () => {
     it("emails a reset link to a verified user", async () => {

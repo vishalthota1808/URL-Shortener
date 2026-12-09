@@ -1,17 +1,47 @@
-# Mixed Load Test Results
+# 02. Mixed workload, cache on vs off (8 December 2026)
 
-Comparison of the mixed workload with Redis caching enabled vs. Redis
-unavailable (app falling back to Postgres).
+**Question:** With a realistic mix of traffic, does the Redis read cache still
+help?
 
-- **Date:** 8 December 2026
-- **Tool:** k6 v2.4.0
-- **Script:** `load-test/mixed.js`
-- **Profile:** ramp `10s → 20 VUs`, hold `60s → 50 VUs`, ramp `20s → 0` (~90s)
-- **Think time:** `sleep(0.2–1.2s)` between iterations
-- **Redirects:** not followed (`maxRedirects: 0`)
-- **Environment:** Postgres 16 + Redis 7 in Docker; isolated DB
-  `url_shortener_loadtest`, Redis index `/2`, server on port `3100`,
-  `EMAIL_PROVIDER=console`
+**Answer:** No, not at this load. At 50 VUs the workload is **write-bound**, and
+the no-Redis run was marginally faster (42.30 vs 42.01 req/s, +0.7% — noise).
+The cache saves a read that isn't the bottleneck.
+
+- **Status:** historical. It motivated moving the click write off the request
+  path (built in report 04).
+- **Report:** 2 of 6.
+
+## Setup
+
+| Item | Value |
+|---|---|
+| Date | 8 Dec 2026 |
+| Tool | k6 v2.4.0 |
+| Script | `load-test/mixed.js` |
+| Profile | ramp `10s → 20 VUs`, hold `60s → 50 VUs`, ramp `20s → 0` (~90s) |
+| Think time | `sleep(0.2–1.2 s)` between iterations |
+| Redirects | not followed (`maxRedirects: 0`) |
+| Variables | Redis on vs Redis unavailable (dead port → Postgres fallback) |
+| Environment | Postgres 16 + Redis 7 in Docker, DB `url_shortener_loadtest`, Redis `/2`, server on `:3100`, `EMAIL_PROVIDER=console` |
+
+## Prerequisites
+
+- Docker Postgres + Redis: `docker compose up -d postgres redis`
+- `k6` installed
+- The harness recreates the database and seeds a verified user; see
+  [`../README.md`](../README.md)
+
+## Method
+
+```bash
+./load-test/run.sh              # with Redis
+NO_REDIS=1 ./load-test/run.sh   # without Redis
+```
+
+`NO_REDIS=1` points the app at a dead Redis port, so every cache command fails
+fast and the redirect falls back to Postgres. `run.sh` recreates the load-test
+DB, flushes Redis `/2`, migrates, builds, starts the server, seeds data, runs k6,
+then stops the server.
 
 ## Workload mix
 
@@ -24,7 +54,9 @@ unavailable (app falling back to Postgres).
 | 5% | Alias create | `POST /shorten?alias=...` (auth) |
 | 10% | Dashboard | random of `GET /links`, `/links/:id/stats`, `/stats/overview` |
 
-## Overall
+## Results
+
+### Overall
 
 | Metric | With Redis | Without Redis | Change |
 |---|---:|---:|---:|
@@ -41,7 +73,7 @@ unavailable (app falling back to Postgres).
 All 13 thresholds passed in both runs (per-scenario p95 targets and
 `http_req_failed < 1%`).
 
-## Per-scenario (avg / p95)
+### Per scenario (avg / p95)
 
 | Scenario | With Redis | Without Redis | p95 change |
 |---|---:|---:|---:|
@@ -54,37 +86,37 @@ All 13 thresholds passed in both runs (per-scenario p95 targets and
 | `link_stats` | 4.92 / 6.74 ms | 4.68 / 6.41 ms | -5% |
 | `overview` | 5.11 / 6.35 ms | 4.73 / 6.15 ms | -3% |
 
-## Interpretation
+## Gain vs previous
 
-**At 50 VUs, this workload is write-bound — Redis does not help here.**
+[01](./01-read-cache-single-endpoint.md) measured a single redirect at 10 VUs:
+**+25.5% throughput** with Redis. Here, with writes in the mix at 50 VUs, the
+gain is **~0%**. These are different workloads, so this is not a contradiction:
+the cache's benefit is hidden once the click write is the bottleneck.
 
-- Every redirect runs `recordClick`, which does one atomic statement:
-  `INSERT INTO clicks` plus `UPDATE links SET click_count = click_count + 1`.
-  All clicks for a hot code contend on the same `links.click_count` row lock.
+## What it means
+
+- **At 50 VUs, this workload is write-bound.** Every redirect runs
+  `recordClick`, one atomic statement: `INSERT INTO clicks` plus
+  `UPDATE links SET click_count = click_count + 1`. All clicks for a hot code
+  contend on the same `links.click_count` row lock.
 - The cache saves a `SELECT` worth roughly 1 ms, while a Redis round trip costs
-  roughly 1–2 ms. Net effect is ~zero, and the no-Redis run was marginally
-  faster across the board.
-- The app degraded correctly without Redis: 0% failures, all thresholds passed,
-  every request served from Postgres.
+  roughly 1–2 ms. The net effect is ~zero, and the no-Redis run was marginally
+  faster.
+- The app degraded correctly without Redis: **0% failures**, all thresholds
+  passed, every request served from Postgres.
+- At the time, the next step was "buffer clicks in Redis and batch-flush". That
+  queue was built later (report [04](./04-queue-without-batching.md)); batching
+  followed in [05](./05-batched-writes-bullmq.md).
 
-**Run-to-run variance is high on the hot path.** Three Redis-on runs produced
-`redirect_hot` p95 of 32 ms, 79 ms, and 34 ms. That spread is consistent with
-lock contention on the hot row, not with the cache itself. Treat small deltas
-between runs as noise.
+## Limitations
 
-**Contrast with the first load test** (`load-test1.md`): a single endpoint at
-10 VUs showed a clear Redis win (+25.5% throughput, avg 88.2 ms → 70.3 ms).
-At low concurrency the saved read matters; at high concurrency with writes, the
-click write dominates.
-
-## Implications
-
-To make the cache benefit visible at higher concurrency, reduce the write cost:
-
-1. **Buffer clicks in Redis** and batch-flush to Postgres (the planned queue +
-   worker design in `AGENTS.md`). This removes the per-request row lock.
-2. **Increase the `pg` pool size** (currently the default 10).
-3. **Test at lower VUs (10–20)** to isolate the read-cache effect.
+- **This profile is generator-bound at ~42 req/s** (50 VUs with think time), so
+  it cannot measure a throughput ceiling. It shows behaviour, not capacity.
+- **Run-to-run variance is high on the hot path.** Three Redis-on runs produced
+  `redirect_hot` p95 of 32 ms, 79 ms and 34 ms — consistent with lock
+  contention, not with the cache. Treat small deltas as noise.
+- Single machine; app, Postgres, Redis and k6 share CPU.
+- One run per configuration; no p99 was recorded.
 
 ## Reproduce
 
@@ -92,10 +124,11 @@ To make the cache benefit visible at higher concurrency, reduce the write cost:
 docker compose up -d postgres redis
 
 ./load-test/run.sh              # with Redis
-NO_REDIS=1 ./load-test/run.sh   # without Redis (dead port → Postgres fallback)
+NO_REDIS=1 ./load-test/run.sh   # without Redis
 ```
 
-`run.sh` recreates the loadtest database, flushes Redis `/2`, migrates, builds,
-starts the server on `:3100`, seeds a verified user, runs k6, then stops the
-server. Server logs go to `/tmp/url-shortener-loadtest.log`. Dev DB and Redis
-`/0` are never touched.
+## What came next
+
+[03 — redirect ceiling before the queue](./03-pre-queue-redirect-ceiling.md)
+measured the hot path without think time to find the cap that the write-bound
+mixed run hinted at.

@@ -1,18 +1,41 @@
-# Hot-redirect ceiling (baseline)
+# 03. Redirect ceiling before the queue (9 December 2026)
 
-Purpose: find the ceiling of `GET /:code` **before** moving click writes to a
-queue. This is the number the queue work has to beat.
+**Question:** With the click write still on the request path, what is the
+throughput ceiling of the hot redirect?
 
-- **Date:** 9 December 2026
-- **Tool:** k6 v2.4.0
-- **Script:** `load-test/redirect.js`
-- **Command:** `./load-test/run.sh redirect`
-- **Profile:** no think time, one hot code; 10s → 20 VUs, 30s → 50, 30s → 100,
-  10s → 0 (80s total)
-- **Environment:** Postgres 16 + Redis 7 in Docker, DB `url_shortener_loadtest`,
-  Redis `/2`, server on `:3100`, `EMAIL_PROVIDER=console`
-- **Caching:** Redis on. The link is created in `setup()`, which warms the cache,
-  so every redirect is a cache hit.
+**Answer:** **~118 req/s at 100 VUs**, with p95 ~919 ms. Throughput plateaus
+while latency keeps rising, so the write is capping the request. This is the
+number the queue work had to beat.
+
+- **Status:** historical baseline. Superseded by reports 04–06.
+- **Report:** 3 of 6.
+
+## Setup
+
+| Item | Value |
+|---|---|
+| Date | 9 Dec 2026 |
+| Tool | k6 v2.4.0 |
+| Script | `load-test/redirect.js` |
+| Profile | no think time, one hot code; 10s → 20 VUs, 30s → 50, 30s → 100, 10s → 0 (80 s) |
+| Redirects | not followed (`maxRedirects: 0`) |
+| Tag | `redirect_hot_ceiling` |
+| Cache | Redis on; the link is created in `setup()`, which warms the cache |
+| Click write | synchronous `recordClick`, still on the request path |
+| Environment | Postgres 16 + Redis 7 in Docker, DB `url_shortener_loadtest`, Redis `/2`, server on `:3100`, `EMAIL_PROVIDER=console` |
+
+## Prerequisites
+
+- Docker Postgres + Redis: `docker compose up -d postgres redis`
+- `k6` installed
+- `npm run build` must succeed (the harness builds and runs `dist/server.js`)
+
+## Method
+
+`./load-test/run.sh redirect` recreates the load-test database, migrates, builds,
+starts the server, creates one short code in k6's `setup()`, then ramps virtual
+users against that single code. Every redirect hits the same `links` row, which
+is the worst case for the `click_count` lock.
 
 ## Results
 
@@ -29,22 +52,51 @@ queue. This is the number the queue work has to beat.
 | p99 latency | 1.07 s |
 | Max latency | 1.35 s |
 
-## Interpretation
+## Gain vs previous
+
+Not directly comparable: report [01](./01-read-cache-single-endpoint.md) used
+10 VUs on one endpoint and got 141.7 req/s with the cache; this profile pushes
+to 100 VUs and serves every redirect from cache too. The useful comparison is
+that **more VUs did not buy more throughput** — 20 → 100 VUs still lands around
+118 req/s.
+
+## What it means
 
 - Throughput **plateaus at ~118 req/s** even as VUs climb from 20 to 100.
 - Latency rises with load (≈100 VUs ÷ 118 req/s ≈ 0.85 s), so requests are
   queueing rather than running faster.
 - The older single-endpoint test at 10 VUs recorded 112.9 req/s / 88 ms
-  (`load-test1.md`). That was already close to this ceiling — more VUs do not
-  buy more throughput.
-- This profile alone cannot say **what** caps it: the click write, Node, Redis,
-  or the load generator. Step 1 (move the write to a worker) is the experiment:
-  if the awaited Postgres write is the cap, removing it from the request path
-  should lift throughput.
-- The ceiling to beat: **~118 req/s, p95 ~919 ms at 100 VUs**.
+  ([01](./01-read-cache-single-endpoint.md)). That was already close to this
+  ceiling, so extra concurrency mostly adds queue time.
+- **This profile alone cannot say what caps it** — the click write, Node, Redis,
+  or the load generator. The next experiment removed the awaited Postgres write
+  from the request path. If that was the cap, throughput should jump.
+- The ceiling to beat: **~118 req/s, p95 ~919 ms at 100 VUs.**
 
-## Next
+## Limitations
 
-1. Step 1: queue + worker (`enqueue` + one job per processor call). Re-run this
-   profile.
-2. Step 2: batch the writes. Re-run again and compare.
+- k6's summary is an average over the whole ramp, not a single steady stage.
+  The 80 s run includes ramp-up; a constant-VU profile (`capacity.js`) gives
+  cleaner per-concurrency numbers.
+- One run. No repeat to estimate variance.
+- Single machine: k6, app, Postgres and Redis share CPU, so the "ceiling" is a
+  property of this box.
+- The point of the profile is row contention; results for dispersed links (the
+  mixed profile's long tail) are better and not measured here.
+
+## Reproduce
+
+```bash
+docker compose up -d postgres redis
+./load-test/run.sh redirect
+```
+
+## What came next
+
+- [04 — queue without batching](./04-queue-without-batching.md): removing the
+  awaited write lifted redirects to **8,674 req/s**, but the worker wrote only
+  ~141 clicks/s and a 684k backlog formed.
+- [05 — batched writes](./05-batched-writes-bullmq.md): batching raised the
+  worker to ~3.8k clicks/s and the queue drained.
+- [06 — Redis list transport](./06-redis-list-transport.md): the current design,
+  ~10k req/s end-to-end.

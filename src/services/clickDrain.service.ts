@@ -6,18 +6,15 @@ import { popClickBatch, requeueClicks } from "../lib/clickConsumer.js";
 import type { ClickJobData } from "../lib/clickQueue.js";
 import { writeClickBatch } from "./stats.service.js";
 
-export type ClickWriter = (clicks: ClickJobData[]) => Promise<void>; //function that accepts an array of clickJobData.
+export type ClickWriter = (clicks: ClickJobData[]) => Promise<void>; // any function that accepts an array of clickJobData and performs necessary operations.
 
 export interface DrainResult {
     written: number;
-    // True when the batch could not be written and was pushed back. The caller
-    // must back off, otherwise a failing database turns the worker into a hot
-    // loop: pop -> fail -> re-push -> pop again, as fast as Redis allows.
     requeued: boolean;
 }
 
-export async function drainOnce(
-    write: ClickWriter = writeClickBatch,
+export async function drainOnce( //main function used by the worker. accepts the clickWriter function.
+    write: ClickWriter = writeClickBatch, //writeclickBatch efficiently writes a batch of clicks to Postgres.
 ): Promise<DrainResult> {
     const clicks = await popClickBatch({
         count: config.clickQueue.batchSize,

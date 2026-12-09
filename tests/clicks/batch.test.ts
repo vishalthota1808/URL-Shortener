@@ -1,15 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { pool } from "../src/db/pool.js";
-import type { ClickJobData } from "../src/lib/clickQueue.js";
-import { writeClickBatch } from "../src/services/stats.service.js";
-
-async function createLink(shortCode: string): Promise<string> {
-    const result = await pool.query(
-        "INSERT INTO links (short_code, original_url) VALUES ($1, $2) RETURNING id",
-        [shortCode, "https://example.com/target"],
-    );
-    return result.rows[0].id as string;
-}
+import { pool } from "../../src/db/pool.js";
+import type { ClickJobData } from "../../src/lib/clickQueue.js";
+import { writeClickBatch } from "../../src/services/stats.service.js";
+import { insertLinkRow } from "../helpers/links.js";
 
 function click(
     linkId: string,
@@ -26,8 +19,8 @@ function click(
 
 describe("writeClickBatch", () => {
     it("writes every click and increments each link once", async () => {
-        const linkA = await createLink("batch-a");
-        const linkB = await createLink("batch-b");
+        const linkA = await insertLinkRow("batch-a");
+        const linkB = await insertLinkRow("batch-b");
 
         await writeClickBatch([
             click(linkA, {
@@ -77,7 +70,7 @@ describe("writeClickBatch", () => {
     });
 
     it("does nothing for an empty batch", async () => {
-        const linkId = await createLink("batch-empty");
+        const linkId = await insertLinkRow("batch-empty");
 
         await writeClickBatch([]);
 

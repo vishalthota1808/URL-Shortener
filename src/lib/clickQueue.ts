@@ -48,7 +48,7 @@ export async function enqueueClickJob(data: ClickJobData): Promise<void> {
         throw new Error("Click queue Redis is not ready");
     }
 
-    await client.rpush(CLICKS_QUEUE_KEY, JSON.stringify(data));
+    await client.rpush(CLICKS_QUEUE_KEY, JSON.stringify(data)); //add the clickJob to the existing queue from right.
 }
 
 export async function queueDepth(): Promise<number> {

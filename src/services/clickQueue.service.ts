@@ -12,11 +12,11 @@ export async function enqueueClick(
 ): Promise<void> {
     // Queue off: behave exactly like today.
     if (!config.clickQueue.enabled) {
-        await recordClick(linkId, referrer, userAgent);
+        await recordClick(linkId, referrer, userAgent); //adds the click into the clicks table and also updates the link's count.
         return;
     }
 
-    const event: ClickJobData = {
+    const event: ClickJobData = { //create a job for this click.
         linkId,
         referrer,
         userAgent,
@@ -24,7 +24,7 @@ export async function enqueueClick(
     };
 
     try {
-        await enqueueClickJob(event);
+        await enqueueClickJob(event); //adds the clickJob to the existing queue from right.
     } catch (error) {
         // Redis is down or the push failed: keep analytics working.
         console.error(
